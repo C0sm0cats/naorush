@@ -3,14 +3,7 @@ import globals from 'globals';
 
 export default [
   {
-    ignores: [
-      'dist/**',
-      'node_modules/**',
-      'docs/**',
-      'smoke/**',
-      'test-results/**',
-      'playwright-report/**',
-    ],
+    ignores: ['dist/**', 'node_modules/**', 'docs/**', 'test-results/**', 'playwright-report/**'],
   },
   js.configs.recommended,
   {

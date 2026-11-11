@@ -1,7 +1,5 @@
 node_modules/
 dist/
-smoke/
-.plan/
 prompt/
 .DS_Store
 *.log
