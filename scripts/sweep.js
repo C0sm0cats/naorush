@@ -1,4 +1,4 @@
-// Walks the hero through every stage of a running dev server and reports page errors:
+// Walks the hero through every stage of a running dev server and reports page and console errors:
 //   npm run dev -- --port 5210 & npm run sweep -- http://localhost:5210/
 import { chromium } from 'playwright';
 import { LEVELS } from '../src/data/levels/index.js';
@@ -12,6 +12,10 @@ page.setDefaultTimeout(120000);
 /** @type {string[]} */
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
+// The bar is « zero console errors »: a logged error counts as much as an uncaught one.
+page.on('console', (m) => {
+  if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+});
 
 /** The dev-only hook exposed by main.js. */
 const nao = () => /** @type {any} */ (globalThis).__nao;

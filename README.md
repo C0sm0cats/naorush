@@ -124,7 +124,7 @@ npm run screenshots  # captures et GIF du README (avec npm run dev lancé, et ff
 npm run sweep        # parcourt toutes les étapes et signale les erreurs (avec npm run dev lancé)
 ```
 
-Pages de vérification en développement : `?sounds` pour écouter chaque musique et chaque bruitage, `?gallery` pour voir tous les personnages de près, `?perf` pour afficher les mesures de performance (`?perf=low` en qualité réduite).
+Pages de vérification, en local comme sur le jeu en ligne : `?sounds` pour écouter chaque musique et chaque bruitage, `?gallery` pour voir tous les personnages de près, `?perf` pour afficher les mesures de performance (`?perf=low` en qualité réduite).
 
 | Dossier          | Contenu                                                                                                         |
 | ---------------- | --------------------------------------------------------------------------------------------------------------- |
