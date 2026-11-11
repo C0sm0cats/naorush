@@ -117,13 +117,14 @@ Il faut Node.js 22.12 ou plus récent, et npm.
 ```sh
 npm install
 npm run dev          # http://localhost:5173
+npm run build && npm run preview  # version de production, http://localhost:4173
 npm run check        # lint, types, tests (dont le solveur), build
 npm run smoke        # test de bout en bout (Playwright, PC et mobile)
 npm run screenshots  # captures et GIF du README (avec npm run dev lancé, et ffmpeg)
 npm run sweep        # parcourt toutes les étapes et signale les erreurs (avec npm run dev lancé)
 ```
 
-Pages de vérification en développement : `?sounds` pour écouter chaque musique et chaque bruitage, `?gallery` pour voir tous les personnages de près.
+Pages de vérification en développement : `?sounds` pour écouter chaque musique et chaque bruitage, `?gallery` pour voir tous les personnages de près, `?perf` pour afficher les mesures de performance (`?perf=low` en qualité réduite).
 
 | Dossier          | Contenu                                                                                                         |
 | ---------------- | --------------------------------------------------------------------------------------------------------------- |
