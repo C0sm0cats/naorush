@@ -23,7 +23,7 @@ import { HERO, TILE } from '../game/sim.js';
 import { assetUrl, crop, loadImage } from './assets.js';
 import { buildStage } from './build-worker.js';
 import { POST_IT, POST_IT_MAX, PostIts, noteX } from './dialogue.js';
-import { drawThing } from './draw-things.js';
+import { drawPits, drawThing } from './draw-things.js';
 import { bossPose, dancePose, heroLayers, heroPose, idlePose } from './poses.js';
 import { title } from './title.js';
 
@@ -61,6 +61,56 @@ const RACK_GLOW = [0.3, 1.6, 1.2];
 // Scratch factors for the per-frame matrices (results go into pooled items).
 const F1 = new Float32Array(16);
 const F2 = new Float32Array(16);
+
+/** How far (tiles) from a fall into the void a post-it looks for floor on either side. */
+const NOTE_REACH = 12;
+
+/**
+ * Is (c, r) a floor tile one can stand on: solid, with room for a post-it above?
+ * @param {(c: number, r: number) => boolean} solidAt @param {number} c @param {number} r
+ */
+const floorAt = (solidAt, c, r) => solidAt(c, r - 1) && !solidAt(c, r) && !solidAt(c, r + 1);
+
+/**
+ * Where the post-it of a fall into the void goes (QA-1, JN-4): on the solid floor
+ * nearest to where the hero went down, so it shows when they come back to that spot,
+ * at the height closest to where they last stood on firm ground (never a lift). With
+ * no floor within {@link NOTE_REACH} tiles, that last footing itself.
+ * @param {number} x Where the hero went down.
+ * @param {{x: number, y: number} | null} last Last firm footing (null: none yet).
+ * @param {(c: number, r: number) => boolean} solidAt
+ * @param {number} h Level height (rows).
+ * @returns {{x: number, y: number} | null} Centre of the note's floor and its height.
+ */
+export function fallSpot(x, last, solidAt, h) {
+  const c0 = Math.floor(x);
+  const ref = last?.y ?? 0;
+  // Ties go to the side the hero came from.
+  const back = last && last.x > x ? 1 : -1;
+  for (let d = 0; d <= NOTE_REACH; d++)
+    for (const c of d ? [c0 + back * d, c0 - back * d] : [c0]) {
+      let best = -1;
+      for (let r = 1; r < h; r++)
+        if (floorAt(solidAt, c, r) && (best < 0 || Math.abs(r - ref) < Math.abs(best - ref)))
+          best = r;
+      if (best >= 0) return { x: c + 0.5, y: best };
+    }
+  return last;
+}
+
+/**
+ * Is the hero standing on firm floor (not a lift, a solid tile under a foot)?
+ * Only such a spot counts as the last footing for {@link fallSpot}.
+ * @param {Sim} sim
+ */
+export function firmFooting(sim) {
+  const h = sim.hero;
+  if (h.state !== 'ground' || sim.onLift) return false;
+  const r = Math.round(h.y) - 1;
+  for (let c = Math.floor(h.x); c <= Math.floor(h.x + HERO.w); c++)
+    if (solid(sim, c, r)) return true;
+  return false;
+}
 
 /**
  * Whiteboard artwork: the heroes' boards are images, the bosses' are drawn in code.
@@ -433,6 +483,8 @@ export class LevelView {
     /** Where the hero last stood on the floor (a fall into the void leaves its note there). */
     this.groundX = 0;
     this.groundY = 0;
+    /** Whether groundX / groundY hold a footing yet. */
+    this.hasGround = false;
     main += performance.now() - start;
   }
 
@@ -507,11 +559,16 @@ export class LevelView {
    */
   stick(e) {
     const cause = e.cause ?? '';
-    const fell = cause === 'void' || e.y < 0;
-    const y = fell ? this.groundY : e.y - 0.8;
+    const fell = cause === 'void' || cause === 'trapdoor' || e.y < 0;
     const sim = this.notesOf;
-    const spot = fell ? this.groundX : e.x;
-    const x = sim ? noteX(spot, y, (c, r) => solid(sim, c, r)) : spot;
+    const last = this.hasGround ? { x: this.groundX, y: this.groundY } : null;
+    const solidAt = (/** @type {number} */ c, /** @type {number} */ r) =>
+      sim ? solid(sim, c, r) : false;
+    const spot = fell
+      ? ((sim ? fallSpot(e.x, last, solidAt, sim.h) : last) ?? { x: e.x, y: 0 })
+      : { x: e.x, y: e.y - 0.8 };
+    const y = spot.y;
+    const x = sim ? noteX(spot.x, y, solidAt) : spot.x;
     const i = this.notes.add(cause, x, y);
     this.unstick(i);
     const label = CAUSES[cause]?.label ?? 'Prudence';
@@ -660,6 +717,7 @@ export class LevelView {
       this.notesOf = sim;
       for (let i = 0; i < POST_IT_MAX; i++) this.unstick(i);
       this.notes.clear();
+      this.hasGround = false;
     }
     if (this.party) {
       // The end: everybody celebrates the signed envelope at the Espace VIP.
@@ -697,6 +755,8 @@ export class LevelView {
       if (!th.alive || (Math.abs(th.x - sim.hero.x) > near && th.kind !== 'zone')) continue;
       drawThing(this, items, sim, th, t);
     }
+    // JN-1: the live cables of the pits, sparking.
+    drawPits(this, items, sim, t);
     for (const p of particles) {
       const k = p.size * Math.min(1, (p.life / p.max) * 2);
       const it = pool.take(this.cube, undefined, p.color, true);
@@ -777,9 +837,10 @@ export class LevelView {
   /** @param {DrawItem[]} items @param {Sim} sim @param {number} t */
   drawHero(items, sim, t) {
     const h = sim.hero;
-    if (h.state === 'ground') {
+    if (firmFooting(sim)) {
       this.groundX = h.x + HERO.w / 2;
       this.groundY = h.y;
+      this.hasGround = true;
     }
     const dt = t - (this.lastDraw ?? t);
     this.lastDraw = t;

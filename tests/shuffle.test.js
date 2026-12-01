@@ -32,6 +32,10 @@ import {
 } from '../src/data/barks.js';
 import { CAST } from '../src/data/cast.js';
 import { CAMPAIGN, LEVELS } from '../src/data/levels/index.js';
+import { fallSpot, firmFooting } from '../src/app/scene.js';
+import { HERO, createSim, step } from '../src/game/sim.js';
+import { solid } from '../src/game/world.js';
+import { IDLE, fill, input, room, sim } from './mechanics-kit.js';
 
 /** Every story line the dialogue box can show. */
 const storyLines = [
@@ -373,6 +377,95 @@ describe('After a death (NA-1)', () => {
     // A wall on the right too.
     const right = (/** @type {number} */ c) => c >= 20;
     expect(noteX(19.9, 2, right) + POST_IT.w / 2).toBeLessThanOrEqual(20);
+  });
+});
+
+/**
+ * Rides a lift off one side into the void, keeping the last footing the way the
+ * scene does (QA-1). Returns the death and where its post-it goes, or null when
+ * the hero lands somewhere instead.
+ * @param {import('../src/game/sim.js').Sim} s @param {import('../src/game/world.js').Thing} lift
+ * @param {number} dir
+ */
+function rideOff(s, lift, dir) {
+  Object.assign(s.hero, { x: lift.x + (lift.w ?? 2) / 2 - HERO.w / 2, y: lift.y + 0.01 });
+  Object.assign(s.hero, { vx: 0, vy: 0, state: 'air', invuln: 0, facing: dir });
+  /** @type {{x: number, y: number} | null} */
+  let last = null;
+  for (let f = 0; f < 600; f++) {
+    // Settle on the deck first, then walk off; down held in the air: no ledge to catch.
+    const air = f > 20 && s.hero.state === 'air';
+    const go = air
+      ? input({ down: true })
+      : f > 20
+        ? input(dir > 0 ? { right: true } : { left: true })
+        : IDLE;
+    step(s, go);
+    if (firmFooting(s)) last = { x: s.hero.x + HERO.w / 2, y: s.hero.y };
+    const death = s.events.find((e) => e.type === 'death');
+    if (death) {
+      if (death.cause !== 'void') return null;
+      const spot = fallSpot(death.x, last, (c, r) => solid(s, c, r), s.h);
+      return { death, spot };
+    }
+  }
+  return null;
+}
+
+describe('Post-it after a fall into the void (QA-1)', () => {
+  it('never counts a lift as the floor the hero last stood on', () => {
+    // An open-air stage: a lift over a hole to the void (columns 8–15).
+    const def = room(24, [['S', 3, 3], ...fill(' ', 8, 15, 0, 2)], {
+      open: true,
+      lifts: [{ x: 10, y: 6, top: 6, w: 2, period: 4 }],
+    });
+    const s = sim(def, 'kevin');
+    const lift = /** @type {import('../src/game/world.js').Thing} */ (
+      s.things.find((t) => t.kind === 'lift')
+    );
+    expect(firmFooting(s)).toBe(true);
+    const out = rideOff(s, lift, 1);
+    expect(out).not.toBeNull();
+    const { death, spot } = /** @type {NonNullable<typeof out>} */ (out);
+    expect(spot).not.toBeNull();
+    const { x, y } = /** @type {{x: number, y: number}} */ (spot);
+    // On the floor beyond the hole, a few tiles from the fall: in view when the hero comes back.
+    expect(solid(s, Math.floor(x), y - 1)).toBe(true);
+    expect(solid(s, Math.floor(x), y)).toBe(false);
+    expect(Math.abs(x - death.x)).toBeLessThan(5);
+  });
+
+  it('sticks it on solid floor after riding any lift of the game off either side', () => {
+    let falls = 0;
+    for (const level of LEVELS)
+      for (const def of level.lifts ?? [])
+        for (const dir of [-1, 1]) {
+          const s = createSim(level, 'kevin');
+          const lift = /** @type {import('../src/game/world.js').Thing} */ (
+            s.things.find((t) => t.kind === 'lift' && t.x === def.x)
+          );
+          const out = rideOff(s, lift, dir);
+          if (!out) continue;
+          falls++;
+          const where = `${level.id}: lift ${def.x}, ${dir > 0 ? 'right' : 'left'}`;
+          expect(out.spot, where).not.toBeNull();
+          const { x, y } = /** @type {{x: number, y: number}} */ (out.spot);
+          expect(solid(s, Math.floor(x), y - 1), `${where}: note at ${x}, ${y}`).toBe(true);
+          expect(Math.abs(x - out.death.x), where).toBeLessThanOrEqual(13);
+        }
+    // Sanity: some lifts do hang over the void.
+    expect(falls).toBeGreaterThan(0);
+  });
+
+  it('keeps the note at the edge of a plain hole, at the height the hero stood', () => {
+    // Floor at y 3 on both sides of a hole (columns 8–10), a high shelf (top 8) over column 12.
+    const solidAt = (/** @type {number} */ c, /** @type {number} */ r) =>
+      (r <= 2 && (c < 8 || c > 10)) || (c === 12 && r === 7);
+    expect(fallSpot(8.6, { x: 7.4, y: 3 }, solidAt, 12)).toEqual({ x: 7.5, y: 3 });
+    // Two floors, equally near: the side the hero came from.
+    expect(fallSpot(9.5, { x: 11.5, y: 3 }, solidAt, 12)).toEqual({ x: 11.5, y: 3 });
+    // Nothing within reach: the last footing.
+    expect(fallSpot(9, { x: 2, y: 5 }, () => false, 12)).toEqual({ x: 2, y: 5 });
   });
 });
 

@@ -1225,6 +1225,281 @@ function bossModels(gl) {
   };
 }
 
+// ---- Live cables in a pit (JN-1) --------------------------------------------------------
+// The `^` tiles: loose cables that snake and loop over the pit's cable tray, a cut
+// one whose copper ends curl up and spark, more hanging over the walls, and a yellow
+// « danger électrique » triangle at the front. Dark insulation, small copper and red
+// sleeves: nothing lies flat and orange across the pit, so it never reads as a step.
+
+/** Dark insulation of the loose cables. */
+const SHEATH = ['#1c1d22', '#2a2f3a', '#141417'];
+/** Bare copper strands and the red warning sleeves. */
+const COPPER = '#d98a4a';
+const SLEEVE = '#b3261e';
+const SIGN_YELLOW = '#ffcc33';
+const SIGN_INK = '#16161a';
+
+/**
+ * Where the cut cable of each pit tile sparks, from the tile's centre at the top of
+ * its cable tray; and the stripped ends of the cables hanging over a pit wall, from
+ * the top of that wall (x into the pit, for a drop of PIT.drop tiles).
+ */
+export const PIT = {
+  /** Height of the cable tray above the bottom of the `^` tile (the voxels' top). */
+  bed: 0.625,
+  /** Gap in the cut cable, centred on the tile. */
+  gap: 0.06,
+  spark: [0, 0.29, 0.25],
+  /** Drop the hanging cables are modelled for (wall top to tray), scaled to the pit's. */
+  drop: 1.375,
+  drapeEnds: [
+    [0.45, -1.2, -0.3],
+    [0.38, -1.28, 0.32],
+  ],
+};
+
+/** @param {number[]} a @param {number[]} b */
+const cross3 = (a, b) => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+/** @param {number[]} a */
+const unit3 = (a) => {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
+
+/**
+ * A round cable along `path(v)` for v in [0, 1], `n` rings of `seg` sides, its
+ * section carried along without twisting.
+ * @param {MeshBuilder} b @param {(v: number) => number[]} path @param {number} n
+ * @param {number} r @param {string} color @param {number} [mat] @param {number} [seg]
+ */
+function tube(b, path, n, r, color, mat = MATTE, seg = 6) {
+  /** @type {number[][]} */
+  const P = [];
+  /** @type {number[][]} */
+  const N1 = [];
+  /** @type {number[][]} */
+  const N2 = [];
+  let prev = /** @type {number[] | null} */ (null);
+  for (let j = 0; j <= n; j++) {
+    const v = j / n;
+    const p = path(v);
+    const a = path(Math.max(0, v - 0.002)),
+      c = path(Math.min(1, v + 0.002));
+    const t = unit3([c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+    let n1;
+    if (prev) {
+      // Parallel transport: last ring's side vector, made square to the new tangent.
+      const d = prev[0] * t[0] + prev[1] * t[1] + prev[2] * t[2];
+      n1 = unit3([prev[0] - d * t[0], prev[1] - d * t[1], prev[2] - d * t[2]]);
+    } else n1 = unit3(cross3(t, Math.abs(t[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0]));
+    prev = n1;
+    P.push(p);
+    N1.push(n1);
+    N2.push(cross3(n1, t));
+  }
+  b.grid(
+    seg,
+    n,
+    (u, v) => {
+      const j = Math.round(v * n);
+      const a = u * Math.PI * 2;
+      const cs = Math.cos(a),
+        sn = Math.sin(a);
+      const d = [0, 1, 2].map((k) => cs * N1[j][k] + sn * N2[j][k]);
+      return { p: [0, 1, 2].map((k) => P[j][k] + r * d[k]), n: d };
+    },
+    rgb(color),
+    mat,
+  );
+}
+
+/**
+ * A smooth curve through `pts` (Catmull-Rom), as a path for tube().
+ * @param {number[][]} pts @returns {(v: number) => number[]}
+ */
+function spline(pts) {
+  const n = pts.length - 1;
+  return (v) => {
+    const f = Math.min(n - 1e-9, Math.max(0, v) * n);
+    const i = Math.floor(f),
+      s = f - i;
+    const p0 = pts[Math.max(0, i - 1)],
+      p1 = pts[i],
+      p2 = pts[i + 1],
+      p3 = pts[Math.min(n, i + 2)];
+    return [0, 1, 2].map(
+      (k) =>
+        0.5 *
+        (2 * p1[k] +
+          (-p0[k] + p2[k]) * s +
+          (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * s * s +
+          (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * s * s * s),
+    );
+  };
+}
+
+/**
+ * Bare copper strands fanning out of a cut end at `p`, pointing along `angle` in the
+ * screen plane.
+ * @param {MeshBuilder} b @param {number[]} p @param {number} angle
+ */
+function strands(b, p, angle) {
+  for (let i = 0; i < 4; i++) {
+    const a = angle + (i - 1.5) * 0.32;
+    const len = 0.09 + (i % 2) * 0.03;
+    posed(
+      b,
+      rotZ(a),
+      [p[0] + Math.cos(a) * len * 0.5, p[1] + Math.sin(a) * len * 0.5, p[2] + (i - 1.5) * 0.012],
+      () => flatBox(b, [0, 0, 0], [len / 2, 0.007, 0.007], COPPER, GLOSSY),
+    );
+  }
+}
+
+/** @param {number} a @param {number} b @param {number} x */
+const smooth = (a, b, x) => {
+  const k = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return k * k * (3 - 2 * k);
+};
+
+/**
+ * `len` tiles of the pit's loose cables, centred on x, origin on the cable tray. The
+ * pattern repeats every tile, so runs of these meet seamlessly: two cables loop up
+ * and snake back and forth, the front one is cut in the middle of each tile with
+ * its ends curled up, copper out.
+ * @param {number} len Whole tiles.
+ */
+function pitCables(len) {
+  const b = new MeshBuilder();
+  const x0 = -len / 2;
+  const frac = (/** @type {number} */ x) => x - Math.floor(x);
+  /** @type {Array<[number, number, number, number, number]>} z, sway, loop, phase, radius */
+  const loops = [
+    [-1.0, 0.12, 0.17, 0.15, 0.045],
+    [-0.4, 0.1, 0.27, 0.6, 0.05],
+  ];
+  loops.forEach(([z0, sway, loop, ph, r], i) => {
+    /** @param {number} x */
+    const at = (x) => {
+      const u = frac(x - x0);
+      const hump = Math.max(0, Math.sin((u + ph) * Math.PI * 2));
+      return [x, r + loop * hump * hump, z0 + sway * Math.sin((u + ph * 0.5) * Math.PI * 2)];
+    };
+    tube(b, (v) => at(x0 + v * len), 28 * len, r, SHEATH[i]);
+    // Red sleeves where these cables were taped: small, the code colour for danger.
+    for (let k = 0; k < len; k++) {
+      const s = x0 + k + 0.3;
+      tube(b, (v) => at(s + v * 0.07), 2, r + 0.016, SLEEVE);
+    }
+  });
+  // The cut cable: flat on the tray, rising to two bare ends at the middle of each tile.
+  const r = PIT.spark[2];
+  /** @param {number} x */
+  const cut = (x) => {
+    const d = Math.abs(frac(x - x0) - 0.5);
+    return [x, 0.055 + (PIT.spark[1] - 0.075) * (1 - smooth(PIT.gap, 0.24, d)), r];
+  };
+  /** @param {number} a @param {number} c */
+  const piece = (a, c) =>
+    tube(b, (v) => cut(a + v * (c - a)), Math.ceil((c - a) * 28), 0.055, SHEATH[2]);
+  piece(x0, x0 + 0.5 - PIT.gap);
+  for (let k = 0; k < len; k++) {
+    const mid = x0 + k + 0.5;
+    if (k < len - 1) piece(mid + PIT.gap, mid + 1 - PIT.gap);
+    strands(b, [mid - PIT.gap, PIT.spark[1] - 0.02, r], 0.5);
+    strands(b, [mid + PIT.gap, PIT.spark[1] - 0.02, r], Math.PI - 0.5);
+  }
+  piece(x0 + len - 0.5 + PIT.gap, x0 + len);
+  return b;
+}
+
+/**
+ * Two cables hanging over the top of a pit wall: origin on the wall's top corner,
+ * x into the pit, modelled for a drop of PIT.drop. They lie on the ledge, bend over
+ * the edge, hang down the wall and curl into the pit, copper out.
+ */
+function pitDrape() {
+  const b = new MeshBuilder();
+  const runs = [
+    [
+      [-0.5, 0.05, -0.3],
+      [-0.2, 0.05, -0.31],
+      [0.03, 0.0, -0.32],
+      [0.07, -0.35, -0.31],
+      [0.06, -0.8, -0.3],
+      [0.1, -1.18, -0.3],
+      [0.28, -1.32, -0.3],
+      PIT.drapeEnds[0],
+    ],
+    [
+      [-0.45, 0.05, 0.32],
+      [-0.15, 0.05, 0.32],
+      [0.03, 0.0, 0.32],
+      [0.07, -0.4, 0.32],
+      [0.09, -0.95, 0.32],
+      [0.2, -1.3, 0.32],
+      PIT.drapeEnds[1],
+    ],
+  ];
+  runs.forEach((pts, i) => {
+    const path = spline(pts);
+    tube(b, path, 40, 0.05, SHEATH[i]);
+    tube(b, (v) => path(0.28 + v * 0.04), 2, 0.066, SLEEVE);
+    const end = pts[pts.length - 1],
+      before = path(0.97);
+    strands(b, end, Math.atan2(end[1] - before[1], end[0] - before[0]));
+  });
+  return b;
+}
+
+/**
+ * The « danger électrique » sign standing at the front of a pit: a yellow triangle
+ * with a black rim and a black lightning bolt, on a short post. Origin at the foot
+ * of the post, 0.62 high, facing +z.
+ */
+function shockSign() {
+  const b = new MeshBuilder();
+  flatBox(b, [0, 0.13, -0.02], [0.025, 0.13, 0.015], GRAPHITE);
+  const cy = 0.4;
+  /** @param {number} side @param {number} z @param {string} color @param {number} mat */
+  const triangle = (side, z, color, mat) => {
+    const h = (side * Math.sqrt(3)) / 2;
+    const col = rgb(color);
+    for (const p of [
+      [-side / 2, cy - h / 3, z],
+      [side / 2, cy - h / 3, z],
+      [0, cy + (2 * h) / 3, z],
+    ])
+      b.vertex(p, [0, 0, 1], col, mat);
+  };
+  triangle(0.5, 0, SIGN_INK, MATTE);
+  triangle(0.4, 0.006, SIGN_YELLOW, EMISSIVE);
+  // The bolt: a Z of three strokes, the last one ending in a point.
+  /** @type {Array<[number, number, number, number]>} */
+  const strokes = [
+    [0.035, 0.1, -0.03, 0.0],
+    [-0.03, 0.0, 0.03, 0.0],
+    [0.03, 0.0, -0.025, -0.08],
+  ];
+  for (const [xa, ya, xb, yb] of strokes) {
+    const len = Math.hypot(xb - xa, yb - ya);
+    posed(b, rotZ(Math.atan2(yb - ya, xb - xa)), [(xa + xb) / 2, cy + (ya + yb) / 2, 0.012], () =>
+      flatBox(b, [0, 0, 0], [len / 2 + 0.012, 0.014, 0.004], SIGN_INK),
+    );
+  }
+  posed(b, rotZ(-0.95), [-0.03, cy - 0.085, 0.012], () =>
+    flatBox(b, [0, 0, 0], [0.03, 0.022, 0.004], SIGN_INK),
+  );
+  return b;
+}
+
+/** Builders of the pit models, for the tests. */
+export const PIT_MODELS = { pitCables, pitDrape, shockSign };
+
 /**
  * @param {WebGL2RenderingContext} gl
  */
@@ -1254,6 +1529,11 @@ export function buildThings(gl) {
     wetSign: mesh(wetSign()),
     vacuumSpring: mesh(vacuumSpring()),
     pile: mesh(filePile()),
+    pitCables: mesh(pitCables(1)),
+    pitCables2: mesh(pitCables(2)),
+    pitCables4: mesh(pitCables(4)),
+    pitDrape: mesh(pitDrape()),
+    shockSign: mesh(shockSign()),
     boss: bossModels(gl),
   };
 }

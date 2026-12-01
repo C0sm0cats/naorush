@@ -4,6 +4,7 @@ import { WARN, consultLength, teleportTarget } from '../game/boss.js';
 import { HERO, TILE, tileAt } from '../game/sim.js';
 import { SPRING_STOP, pileColumn } from '../game/enemies.js';
 import { PERIOD, WET, phaseOf, sinceSpray, wetSpan } from '../game/traps.js';
+import { PIT } from '../gfx/things.js';
 import { multiply, rotationX, rotationY, rotationZ, scaling, translation } from '../gfx/mat4.js';
 import { blinkAt, idlePose } from './poses.js';
 import { floorX0, floorX1, smoothstep, stageMood } from './staging.js';
@@ -192,9 +193,11 @@ function setSignal(state, k) {
 /**
  * Display switches the options set (read defensively: absent means off). `cues` is
  * « Repères renforcés » (prefs.cues): main.js sets `view.cues` on the LevelView, or
- * this object; either one turns the hatched outlines on.
+ * this object; either one turns the hatched outlines on. `flash` (« Flashs », on
+ * unless the system asks for less motion) lets the pit sparks crackle white; `contrast`
+ * (« Contraste élevé ») makes their red-hot ends bigger.
  */
-export const drawPrefs = { cues: false };
+export const drawPrefs = { cues: false, flash: true, contrast: false };
 /** Whether hatched outlines are drawn during the current drawThing() call. */
 let cues = false;
 
@@ -1640,4 +1643,166 @@ function drawZone(view, sim, th, t) {
     scaling(x1 - x0, 1, POOL_HALF_DEPTH * 2, E1),
   );
   if (live && cues) hatchFloor(view, x0, x1, floor + 0.02, -POOL_HALF_DEPTH, POOL_HALF_DEPTH, t);
+}
+
+// ---- Live cables in a pit (JN-1) --------------------------------------------------------
+// Cut cables in the pits (`^`) spark now and then: a white-hot crackle with « Flashs »
+// on, a slow amber pulse without it. Their bare ends glow red all the time, so the
+// pit says « électricité » even between two sparks.
+
+/** Every pit of the current tile map: column, end column (excluded), row, wall drop on each side. */
+const PITS = { tiles: /** @type {Uint8Array | null} */ (null), runs: /** @type {number[]} */ ([]) };
+const SPARK_HOT = [1.9, 1.75, 1.2];
+const SPARK_AMBER = [1.7, 0.75, 0.08];
+const ARC_BLUE = [0.7, 1.1, 1.9];
+/** How long a spark window lasts (s), and the share of windows that crackle. */
+export const SPARK_WINDOW = 0.8;
+export const SPARK_ODDS = 0.45;
+/** At most this many sparks a frame, all pits together (each is three items). */
+const SPARKS_MAX = 3;
+/** How far from the hero a pit's nearer end is still drawn (tiles, the view is about 15 wide). */
+const PIT_NEAR = 12;
+
+/**
+ * The drop from the top of the wall beside a pit to its cable tray (0: no wall, the
+ * cables lie flush with the floor there). Walls more than two tiles high are not draped.
+ * @param {Sim} sim @param {number} c Wall column. @param {number} r Pit row.
+ */
+function wallDrop(sim, c, r) {
+  for (let k = 1; k <= 2; k++)
+    if (tileAt(sim, c, r + k) !== TILE.SOLID) return k === 1 ? 0 : k - 1 + 1 - PIT.bed;
+  return tileAt(sim, c, r + 3) === TILE.SOLID ? 0 : 2 + 1 - PIT.bed;
+}
+
+/**
+ * The pits of the tile map: runs of `^` with no `^` above them, flattened as
+ * [column, end, row, left drop, right drop] (rebuilt only when the map changes).
+ * @param {Sim} sim
+ */
+export function pitRuns(sim) {
+  if (PITS.tiles === sim.tiles) return PITS.runs;
+  PITS.tiles = sim.tiles;
+  /** @type {number[]} */
+  const runs = [];
+  PITS.runs = runs;
+  for (let r = 0; r < sim.h; r++)
+    for (let c = 0; c < sim.w; c++) {
+      const pit = (/** @type {number} */ x) =>
+        tileAt(sim, x, r) === TILE.HAZARD && tileAt(sim, x, r + 1) !== TILE.HAZARD;
+      if (!pit(c)) continue;
+      let e = c;
+      while (e < sim.w && pit(e)) e++;
+      runs.push(c, e, r, wallDrop(sim, c - 1, r), wallDrop(sim, e, r));
+      c = e;
+    }
+  return runs;
+}
+
+/**
+ * How bright the spark of a cut cable is at time t (0: none), and whether it is a
+ * white-hot crackle. Windows of SPARK_WINDOW s, a share of them sparking, picked per
+ * cable by `seed`; without « Flashs » a slow amber pulse instead, never a flicker.
+ * @param {number} seed @param {number} t @param {boolean} flashes
+ */
+export function sparkAt(seed, t, flashes) {
+  if (!flashes) return 0.35 + 0.25 * Math.sin(t * 2.2 + seed * 1.7);
+  const w = Math.floor(t / SPARK_WINDOW + hash(seed));
+  if (hash(w * 13.7 + seed * 3.1) > SPARK_ODDS) return 0;
+  const f = t / SPARK_WINDOW + hash(seed) - w;
+  // The first third of the window crackles: on and off at 25 Hz.
+  if (f > 0.34) return 0;
+  return hash(Math.floor(t * 25) + seed) > 0.35 ? 1 : 0;
+}
+
+/**
+ * A spark between two bare copper ends at (x, y, z): a white-hot cross with a short
+ * blue arc (k: sparkAt()). Without « Flashs », an amber glow pulsing slowly instead.
+ * @param {import('./scene.js').LevelView} view @param {number} x @param {number} y
+ * @param {number} z @param {number} k @param {boolean} flashes @param {number} t
+ * @param {number} seed
+ */
+function spark(view, x, y, z, k, flashes, t, seed) {
+  if (!flashes) {
+    out.push(view.glow(x, y, z, 0.07, pool.tint(SPARK_AMBER[0] * k, SPARK_AMBER[1] * k, 0.02)));
+    return;
+  }
+  const spin = hash(Math.floor(t * 25) + seed * 7) * Math.PI;
+  sparkle(view, x, y, z + 0.02, 0.26 + 0.12 * hash(seed + Math.floor(t * 25)), spin, SPARK_HOT);
+  bar(view, x, y + 0.03, z + 0.03, 0.16, 0.018, spin * 0.6 - 0.3, ARC_BLUE);
+}
+
+/**
+ * The live cables of every pit near the hero: loose cables over the tray, cables
+ * hanging over the walls, the danger sign at the front, the red-hot bare ends and
+ * their sparks. With « Repères renforcés », a hatched frame round the pit.
+ * @param {import('./scene.js').LevelView} view
+ * @param {DrawItem[]} items
+ * @param {Sim} sim
+ * @param {number} t
+ */
+export function drawPits(view, items, sim, t) {
+  out = items;
+  pool = view.pool ?? FRESH;
+  const prefs = /** @type {{cues?: boolean, flash?: boolean, contrast?: boolean}} */ (
+    /** @type {unknown} */ (view)
+  );
+  const hatch = drawPrefs.cues || Boolean(prefs.cues);
+  const flashes = drawPrefs.flash && prefs.flash !== false;
+  const strong = drawPrefs.contrast || Boolean(prefs.contrast);
+  const M = view.things;
+  const runs = pitRuns(sim);
+  const hx = sim.hero.x;
+  let sparks = 0;
+  for (let i = 0; i < runs.length; i += 5) {
+    const c0 = runs[i],
+      c1 = runs[i + 1],
+      r = runs[i + 2];
+    // Only the part of a long pit in view (the cables repeat every tile).
+    const a = Math.max(c0, Math.floor(hx - PIT_NEAR)),
+      end = Math.min(c1, Math.ceil(hx + PIT_NEAR));
+    if (a >= end) continue;
+    const bed = r + PIT.bed;
+    // Loose cables, four or two tiles to an item where the run is long enough.
+    let c = a;
+    for (; c + 4 <= end; c += 4) at(M.pitCables4, c + 2, bed, 0).noShadow = true;
+    for (; c + 2 <= end; c += 2) at(M.pitCables2, c + 1, bed, 0).noShadow = true;
+    for (; c < end; c++) at(M.pitCables, c + 0.5, bed, 0).noShadow = true;
+    // Cables hanging over the walls, mirrored on the right.
+    for (let side = 0; side < 2; side++) {
+      const drop = runs[i + 3 + side];
+      const x = side ? c1 : c0;
+      if (!drop || x < a || x > end) continue;
+      const sx = side ? -1 : 1,
+        sy = drop / PIT.drop;
+      at(M.pitDrape, x, bed + drop, 0, scaling(sx, sy, 1, E1)).noShadow = true;
+      for (let e = 0; e < PIT.drapeEnds.length; e++) {
+        const p = PIT.drapeEnds[e];
+        const seed = x * 5 + e * 2 + 1;
+        const k = sparks < SPARKS_MAX ? sparkAt(seed, t, flashes) : 0;
+        const ex = x + sx * p[0],
+          ey = bed + drop + p[1] * sy;
+        if (k > 0) {
+          spark(view, ex, ey, p[2], k, flashes, t, seed);
+          if (flashes) sparks++;
+        } else if (e === 0) out.push(view.glow(ex, ey, p[2], 0.05, WARN_RED));
+      }
+    }
+    // The cut cable of each tile: red-hot ends, sparking now and then (every other
+    // tile of a long pit, to keep the draw count down).
+    const every = c1 - c0 > 4 ? 2 : 1;
+    for (let x = a + ((a - c0) % every); x < end; x += every) {
+      const sx = x + 0.5 + PIT.spark[0],
+        sy = bed + PIT.spark[1];
+      const k = sparks < SPARKS_MAX ? sparkAt(x * 5, t, flashes) : 0;
+      if (k > 0) {
+        spark(view, sx, sy, PIT.spark[2], k, flashes, t, x * 5);
+        if (flashes) sparks++;
+      } else out.push(view.glow(sx, sy - 0.02, PIT.spark[2], strong ? 0.075 : 0.05, WARN_RED));
+    }
+    // The sign at the front, sunk so that it never hides the hero: in the middle of a
+    // short pit, every eight tiles along a long one.
+    for (let s = c0 + Math.min(4, (c1 - c0) / 2); s < c1; s += 8)
+      if (s >= a && s <= end) at(M.shockSign, s, r + 0.36, 1.25).noShadow = true;
+    if (hatch) hatchBox(view, c0, r + 0.3, c1, r + 1, 0.9, t);
+  }
 }

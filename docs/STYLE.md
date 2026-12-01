@@ -13,7 +13,8 @@ Captures de référence : début du tour 12, PC 1280×720, Kévin (`node scripts
 5. **Ombres de contact.** Les objets posés reçoivent l’ombre du soleil de `lighting.sunDir` (passe d’ombres du rendu) ; un objet sans ombre visible sur la capture est un défaut à signaler (DC-2).
 6. **Premier plan contre décor.** Le décor vit entre `z = -3` (mur du fond) et `z = 1,4` ; le premier plan (`buildForeground`, `z ≥ 1,6`) est une silhouette par tranche de 12 tuiles, assombrie vers l’encre de l’ambiance (`#24304a`, `#2a2236` au séminaire, `#3a2a2e` au toit), toujours sous la ligne du sol (`keeps foreground silhouettes below the floor line`), jamais noire, au contour découpé (feuilles, cheveux, rayons).
 7. **Inetum partout, sans forcer.** Lime `#c6f432` et rose `#ff4f9a` : nez des dalles, néons, bandeaux. Affiches, plaques, bureaux et tableaux blancs des quatre personnages gardés (garde-fou 3) ; aucune nouvelle image (garde-fou 4) : tout le décor est en voxels générés.
-8. **Sobriété du rendu.** Tout le décor fixe est fusionné en peu de maillages (mur, fond, premier plan) : un ajout passe par `Volume.box` dans un volume existant, pas par un nouvel appel de rendu ; dégradés en paliers pour que le mailleur glouton fusionne les faces ; budgets de sommets de `tests/voxels.test.js` verts.
+8. **Le praticable se distingue du fond (JN-3).** Ce sur quoi l’on marche ou s’agrippe est net, proche et bordé ; ce qui est loin est plus simple, plus terne et voilé. Trois leviers, du moins coûteux au plus coûteux : (a) perspective atmosphérique, par `lighting.fog` et `fogRange` : le plan de jeu (≈ 20 de la caméra) reste hors du brouillard (`fogRange[0]` ≥ 26), le fond y plonge, d’une couleur qui le sépare à la fois du praticable et du ciel ; (b) un fond plus sombre et moins saturé que le praticable, à valeurs proches entre elles ; (c) un liseré sur tout rebord praticable, du même code lime `#c6f432` que le nez des dalles des bureaux, avec une ombre sombre juste dessous. Vignette grise : le bord de chaque plateforme doit rester lisible contre ce qui est derrière.
+9. **Sobriété du rendu.** Tout le décor fixe est fusionné en peu de maillages (mur, fond, premier plan) : un ajout passe par `Volume.box` dans un volume existant, pas par un nouvel appel de rendu ; dégradés en paliers pour que le mailleur glouton fusionne les faces ; budgets de sommets de `tests/voxels.test.js` verts.
 
 ## Les étapes
 
@@ -66,12 +67,13 @@ Captures de référence : début du tour 12, PC 1280×720, Kévin (`node scripts
 
 - **Capture** : `04-rooftop-01-cage-d-escalier.jpg`, `04-rooftop-04-terrasse-haute.jpg`.
 - **Heure** : mercredi, 18 h 30, coucher de soleil sur Nantes.
-- **Palette** : gravier `#7d7a75` à galets `#b3ada2`, couvertines `#d8d2c6` / `#aaa396`, murs `#cfc6b6`, ciel du fond `#1f2461`→ rose `#e0736b` → orangé `#ffb861` (`backdrop` top / mid / bottom), mur de la scène du boss marine `#1f2a44`.
-- **Lumière** : soleil rasant orange `sunColor [2.3, 1.35, 0.62]` venant de gauche (`sunDir [-0.72, -0.22, 0.66]`), brouillard orangé `[0.98, 0.66, 0.5]` de 40 à 140 (le plus profond), plafonniers et lampadaires `#ffd27a`.
+- **Palette** : gravier `#7d7a75` à galets `#b3ada2`, couvertines `#d8d2c6` / `#aaa396` à bande lime `#c6f432`, murs `#cfc6b6`, ciel du fond `#1f2461`→ rose `#e0736b` → orangé `#ffb861` (`backdrop` top / mid / bottom), mur de la scène du boss marine `#1f2a44`.
+- **Lumière** : soleil rasant orange `sunColor [2.3, 1.35, 0.62]` venant de gauche (`sunDir [-0.72, -0.22, 0.66]`), brouillard prune `[0.12, 0.07, 0.13]` de 26 à 66 (perspective atmosphérique, voir plus bas), plafonniers et lampadaires `#ffd27a`.
 - **Matières** : gravier, béton, acier brossé, toile des parasols, panneaux solaires.
 - **Silhouettes clés** : château d’eau, antennes, parasols, lampadaires, héliport, panneaux solaires, toits voisins en zinc et tuile.
 - **Premier plan** : garde-corps d’acier qui accroche le couchant, olivier en pot.
-- **Reconnaissable** : le seul ciel à l’air libre, rose et orange, le soleil dans le cadre. Toit en cours de modification par Niveaux au tour 12 : décor inchangé.
+- **Praticable contre fond (JN-3, tour 12)** : au joueur naïf, les tours du fond et les blocs où l’on saute avaient le même style et la même lumière. Désormais : chaque dessus de bloc praticable (`roofTop` dans `buildOffice` : gravier, couvertine `#d8d2c6`, ombre de larmier `ROOF_DRIP #3a2a2e` sous la couvertine, **bande de sécurité lime** `#c6f432` sur l’arête avant), le couvercle des groupes de climatisation (`H`) et la plinthe des passerelles d’acier (lime au lieu de l’ambre du T&S) portent ce liseré (`tests/voxels.test.js::edges every standable rooftop block…`) ; les toits voisins de `buildBackdrop` passent en tons d’ombre mauve et vieux rose (`#9a8790`, `#a07f7a`, `#8f8790`, `#9c8a86`, rangée lointaine `#7e6f82`…), plus sombres que la couvertine éclairée ; le brouillard prune `fog [0.12, 0.07, 0.13]` de 26 à 66 (au lieu d’orangé de 40 à 140) laisse le plan de jeu net, voile à peine les toits voisins et fond la ville au loin (`buildSkyline`, 45 à 65 de la caméra) en silhouettes prune sur le ciel orange, sans toucher au ciel ni au soleil.
+- **Reconnaissable** : le seul ciel à l’air libre, rose et orange, le soleil dans le cadre.
 
 ### 5 · Bonus : Intercontrat (`office`, `mood: 'idle'`)
 

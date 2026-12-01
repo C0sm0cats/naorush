@@ -41,6 +41,8 @@ const vary =
   };
 
 const STICKY = [rgb('#ffe066'), rgb('#ff8fc0'), rgb('#d8ff6a'), rgb('#9fd8ff')];
+/** Shadow under a roof coping (the dusk ink of the foreground), JN-3. */
+const ROOF_DRIP = rgb('#3a2a2e');
 
 export const PALETTE = {
   carpet: rgb('#3e5170'),
@@ -318,6 +320,18 @@ export function buildOffice(sim, decor, map = [], theme = 'office', moodName) {
   };
   /** Parapet coping stones with dark joints. @param {number} x */
   const parapet = (x) => (x % (2 * V) === 0 ? rgb('#aaa396') : rgb('#d8d2c6'));
+  /**
+   * Top of a roof block the heroes walk on (JN-3): gravel, the pale coping, a dark
+   * drip shadow under its lip and a lime safety line along its front edge, so every
+   * standable roof reads as near and solid against the hazy skyline behind it.
+   * @param {number} x0 @param {number} y0 Voxel corner of the tile. @param {number} z0 Back voxel z.
+   */
+  const roofTop = (x0, y0, z0) => {
+    vol.box(x0, y0 + V - 2, z0, x0 + V, y0 + V, sz, gravel);
+    vol.box(x0, y0 + V - 2, sz - 2, x0 + V, y0 + V + 1, sz, parapet);
+    vol.box(x0, y0 + V - 3, sz - 1, x0 + V, y0 + V - 2, sz + 1, ROOF_DRIP);
+    vol.box(x0, y0 + V, sz - 1, x0 + V, y0 + V + 1, sz, PALETTE.accent);
+  };
   /** Acoustic ceiling tiles in a light grid. @param {number} x @param {number} _y @param {number} z */
   const tiles = (x, _y, z) => (x % V === 0 || z % 6 === 2 ? rgb('#cfcabe') : PALETTE.ceiling);
   /** Columns holding a hidden trapdoor: their floor must match the disguised tile. */
@@ -597,8 +611,12 @@ export function buildOffice(sim, decor, map = [], theme = 'office', moodName) {
         vol.box(x0, y0, sz - 1, x0 + V, y0 + V, sz, (_x, y) =>
           (y - y0) % 2 ? rgb('#9aa2ad') : rgb('#dfe3e8'),
         );
-        if (styleAt(c, r + 1) !== 'H')
+        if (styleAt(c, r + 1) !== 'H') {
+          // A standable lid: pale cap, drip shadow and the lime line of every roof edge.
           vol.box(x0, y0 + V - 1, zv(-2), x0 + V, y0 + V, sz, rgb('#eef1f4'));
+          vol.box(x0, y0 + V - 2, sz - 1, x0 + V, y0 + V - 1, sz + 1, ROOF_DRIP);
+          vol.box(x0, y0 + V - 1, sz - 1, x0 + V, y0 + V, sz, PALETTE.accent);
+        }
         continue;
       }
       if (style === 'M') {
@@ -673,10 +691,7 @@ export function buildOffice(sim, decor, map = [], theme = 'office', moodName) {
                 : rgb('#3b4a63')
               : rgb('#b9b2a6'),
           );
-          if (top) {
-            vol.box(x0, y0 + V - 2, zv(-2.6), x0 + V, y0 + V, sz, gravel);
-            vol.box(x0, y0 + V - 2, sz - 2, x0 + V, y0 + V + 1, sz, parapet);
-          }
+          if (top) roofTop(x0, y0, zv(-2.6));
           continue;
         }
         if (isBase) {
@@ -733,9 +748,8 @@ export function buildOffice(sim, decor, map = [], theme = 'office', moodName) {
             right: at(1, 0) !== TILE.SOLID,
           });
           if (above !== TILE.SOLID && roof) {
-            // Raised roof terrace: gravel and a pale parapet.
-            vol.box(x0, y0 + V - 2, depthBack, x0 + V, y0 + V, sz, gravel);
-            vol.box(x0, y0 + V - 2, sz - 2, x0 + V, y0 + V + 1, sz, parapet);
+            // Raised roof terrace: gravel, a pale parapet and its safety line.
+            roofTop(x0, y0, depthBack);
           } else if (above !== TILE.SOLID)
             vol.box(x0, y0 + V - 2, depthBack, x0 + V, y0 + V, sz, floorTop);
         }
@@ -794,21 +808,12 @@ export function buildOffice(sim, decor, map = [], theme = 'office', moodName) {
           }
         }
       } else if (t === TILE.HAZARD) {
-        // Open floor trap: cable trays with sparks.
-        vol.box(x0, y0, zv(-2.4), x0 + V, y0 + 3, sz, PALETTE.concrete);
-        for (let k = 0; k < 3; k++)
-          vol.box(
-            x0,
-            y0 + 3 + k * 0,
-            zv(-1.8) + k * 7,
-            x0 + V,
-            y0 + 5,
-            zv(-1.8) + k * 7 + 3,
-            k === 1 ? PALETTE.cable : rgb('#2b2b33'),
-          );
-        vol.box(x0, y0 + 2, sz - 2, x0 + V, y0 + 3, sz, (x) =>
-          (x >> 1) % 2 ? PALETTE.hazard : rgb('#1b1b1b'),
-        );
+        // Open floor trap: a dark cable tray at the bottom of the pit. The live cables,
+        // their sparks and the danger sign are drawn over it by drawPits()
+        // (src/app/draw-things.js). No orange run, yellow-black edge or light concrete
+        // across the pit: seen from above they read as a step (JN-1). It stays a dark hole.
+        vol.box(x0, y0, zv(-2.4), x0 + V, y0 + 3, sz, rgb('#26282f'));
+        vol.box(x0, y0 + 3, zv(-1.8), x0 + V, y0 + 5, zv(-1.8) + 17, rgb('#1d1e24'));
       }
     }
 
@@ -1511,7 +1516,17 @@ function floatModule(vol, mood, x0, y0, z0, sz, c, r, floorTop) {
       const d = 1 + ((flip ? px : 7 - px) * 4) / 7;
       return Math.abs(py - d) < 0.7 ? steel : rgb('#232a35');
     });
-    vol.box(x0, y0 + 6, f, x0 + V, y0 + 7, sz + 1, rgb('#e2b42a'));
+    // Toe board: hazard yellow in the server hall; on the roof, the lime line every
+    // standable roof edge carries (JN-3).
+    vol.box(
+      x0,
+      y0 + 6,
+      f,
+      x0 + V,
+      y0 + 7,
+      sz + 1,
+      mood === 'dusk' ? PALETTE.accent : rgb('#e2b42a'),
+    );
   } else if (mood === 'morning') {
     // Steel lockers, two doors a tile, with vents, a handle and a number tag.
     const paints = [rgb('#7fa7c9'), rgb('#9fc3a8'), rgb('#e8c26e'), rgb('#c9a4d6')];
@@ -2960,13 +2975,19 @@ export function buildBackdrop(width, mood) {
     }
     case 'dusk': {
       // Neighbouring roofs below the terrace: zinc and terracotta, water tanks,
-      // the first lit windows, an antenna light and a billboard.
+      // the first lit windows, an antenna light and a billboard. Their walls are in
+      // the shade of dusk, mauve and dusty rose, darker and greyer than the pale
+      // sunlit roof the heroes walk on (JN-3), the farther row more so.
       for (let x = X0; x < X1;) {
         const w = range(4, 9);
         const far = rand() < 0.35;
         const z1 = far ? range(-13, -11) : range(-8, -5.5);
         const top = far ? range(2, 6.5) : range(-1, 2.2);
-        const body = pick([rgb('#e3d3b8'), rgb('#cf9f7c'), rgb('#bfb8ad'), rgb('#d9c6a5')]);
+        const body = pick(
+          far
+            ? [rgb('#7e6f82'), rgb('#86707a'), rgb('#77707f'), rgb('#83768a')]
+            : [rgb('#9a8790'), rgb('#a07f7a'), rgb('#8f8790'), rgb('#9c8a86')],
+        );
         punchedBlock(x, x + w, z1 - range(2.5, 4), z1, top, body, rgb('#3b4a63'), 0.32);
         const roof = rand();
         if (roof < 0.4) {

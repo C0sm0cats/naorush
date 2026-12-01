@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawThing } from '../src/app/draw-things.js';
+import { drawPits, drawThing } from '../src/app/draw-things.js';
 import { bossPose, heroPose, idlePose } from '../src/app/poses.js';
 import { CAST } from '../src/data/cast.js';
 import { LEVELS } from '../src/data/levels/index.js';
@@ -89,6 +89,16 @@ describe('rendering', () => {
         const items = [];
         expect(() => drawThing(view, items, sim, { ...th, state }, 1.5)).not.toThrow();
       }
+  });
+
+  it.each(LEVELS.map((l) => [l.id, l]))('draws the live cable pits of %s', (_, level) => {
+    const sim = createSim(level, 'kevin');
+    for (const t of [0, 0.37, 1.5, 4.2]) {
+      /** @type {any[]} */
+      const items = [];
+      expect(() => drawPits(view, items, sim, t)).not.toThrow();
+      expect(items.length).toBeLessThanOrEqual(40);
+    }
   });
 
   it('shows state changes on the exit lift and the shut-off valve', () => {

@@ -41,7 +41,7 @@ export const REFERENCE = {
   lcp7: { kevin: 55.3, charline: 43.5 },
   ts: { kevin: 114.4, charline: 107.4 },
   copil: { kevin: 51.3, charline: 44.4 },
-  rooftop: { kevin: 119.1, charline: 116.4 },
+  rooftop: { kevin: 122.3, charline: 112.4 },
   intercontrat: { kevin: 52.4, charline: 41.5 },
   pause: { kevin: 55.1, charline: 49.4 },
   seminaire: { kevin: 58.7, charline: 47.2 },

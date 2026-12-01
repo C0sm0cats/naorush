@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   POOL_HALF_DEPTH,
   SIGNALS,
+  SPARK_WINDOW,
   camView,
+  drawPits,
   incomingSide,
+  pitRuns,
   signalAt,
+  sparkAt,
   watchCamera,
   zoneSpan,
 } from '../src/app/draw-things.js';
@@ -20,7 +24,7 @@ import {
   wetSpan,
   wetUnder,
 } from '../src/game/traps.js';
-import { FONT, SIGN_ROWS, SIGN_TEXT } from '../src/gfx/things.js';
+import { FONT, PIT, PIT_MODELS, SIGN_ROWS, SIGN_TEXT } from '../src/gfx/things.js';
 import { IDLE, fill, has, input, room, run, runUntil, sim, throwCr } from './mechanics-kit.js';
 
 /** @typedef {import('./mechanics-kit.js').Sim} Sim */
@@ -839,5 +843,125 @@ describe('wet floor (IN1)', () => {
     const parking = LEVELS.find((l) => l.id === 'parking');
     if (!parking) throw new Error('no parking');
     expect(createSim(parking, 'kevin').things.some((t) => t.kind === 'puddle')).toBe(true);
+  });
+});
+
+describe('live cables in a pit (JN-1)', () => {
+  it('finds every pit of every stage once, with the drop of the walls beside it', () => {
+    const def = room(20, [...fill(' ', 8, 9, 2, 2), ...fill('^', 8, 9, 1, 1)]);
+    const runs = pitRuns(sim(def));
+    expect(runs).toEqual([8, 10, 1, 2 - PIT.bed, 2 - PIT.bed]);
+    for (const level of LEVELS) {
+      const s = createSim(level, 'kevin');
+      const r = pitRuns(s);
+      let tiles = 0;
+      for (let i = 0; i < r.length; i += 5) {
+        tiles += r[i + 1] - r[i];
+        for (let c = r[i]; c < r[i + 1]; c++) expect(tileAt(s, c, r[i + 2])).toBe(TILE.HAZARD);
+        expect(r[i + 3]).toBeGreaterThanOrEqual(0);
+        expect(r[i + 4]).toBeLessThanOrEqual(3);
+      }
+      let top = 0;
+      for (let y = 0; y < s.h; y++)
+        for (let c = 0; c < s.w; c++)
+          if (tileAt(s, c, y) === TILE.HAZARD && tileAt(s, c, y + 1) !== TILE.HAZARD) top++;
+      expect(tiles, level.id).toBe(top);
+    }
+  });
+
+  it('draws every pit near the hero in a few dozen items at most, whatever the options', () => {
+    const mesh = /** @type {any} */ ({});
+    const view = /** @type {any} */ ({
+      things: {
+        pitCables: mesh,
+        pitCables2: mesh,
+        pitCables4: mesh,
+        pitDrape: mesh,
+        shockSign: mesh,
+      },
+      cube: mesh,
+      glow: () => ({ mesh, model: new Float32Array(16) }),
+    });
+    for (const level of LEVELS) {
+      const s = createSim(level, 'kevin');
+      const r = pitRuns(s);
+      for (let i = 0; i < r.length; i += 5) {
+        s.hero.x = (r[i] + r[i + 1]) / 2;
+        for (const o of [{}, { cues: true }, { flash: false, contrast: true }]) {
+          Object.assign(view, { cues: false, flash: true, contrast: false }, o);
+          let most = 0;
+          for (let f = 0; f < 120; f++) {
+            /** @type {any[]} */
+            const items = [];
+            drawPits(view, items, s, f / 30);
+            most = Math.max(most, items.length);
+          }
+          expect(most, `${level.id} ${r[i]}`).toBeGreaterThan(0);
+          if (!o.cues) expect(most, `${level.id} ${r[i]}`).toBeLessThan(40);
+        }
+      }
+    }
+  });
+
+  it('sparks now and then, in short crackles, the same way every time', () => {
+    let on = 0,
+      longest = 0,
+      run = 0;
+    const N = 60 * 60;
+    for (let i = 0; i < N; i++) {
+      const t = i / 60;
+      const k = sparkAt(35, t, true);
+      expect(sparkAt(35, t, true)).toBe(k);
+      // A crackle flickers on and off within its window: count windows, not frames.
+      if (k > 0) on++;
+      run = k > 0 || (run > 0 && run < 6) ? run + 1 : 0;
+      longest = Math.max(longest, run);
+    }
+    expect(on / N).toBeGreaterThan(0.03);
+    expect(on / N).toBeLessThan(0.3);
+    expect(longest / 60).toBeLessThan(SPARK_WINDOW * 0.5);
+  });
+
+  it('without « Flashs », only a slow pulse: always lit, never a flicker', () => {
+    let last = sparkAt(10, 0, false);
+    for (let i = 1; i < 600; i++) {
+      const k = sparkAt(10, i / 60, false);
+      expect(k).toBeGreaterThan(0);
+      expect(Math.abs(k - last)).toBeLessThan(0.02);
+      last = k;
+    }
+  });
+
+  it('lays no flat orange band across the pit: it must never read as a step', () => {
+    for (const len of [1, 2, 4]) {
+      const b = PIT_MODELS.pitCables(len);
+      let warm = 0,
+        dark = 0;
+      for (let v = 0; v < b.mat.length; v += 3) {
+        const [r, g, bl] = [b.col[v * 4], b.col[v * 4 + 1], b.col[v * 4 + 2]];
+        // Area of the triangle seen from above.
+        const P = b.pos;
+        const ax = P[v * 3 + 3] - P[v * 3],
+          az = P[v * 3 + 5] - P[v * 3 + 2],
+          bx = P[v * 3 + 6] - P[v * 3],
+          bz = P[v * 3 + 8] - P[v * 3 + 2];
+        const area = Math.abs(ax * bz - az * bx) / 2;
+        if (b.nrm[v * 3 + 1] < 0.7) continue;
+        // Warm and bright (orange, copper, amber) facing up.
+        if (r > 150 && r - bl > 100 && g > 40) warm += area;
+        else if (r + g + bl < 160) dark += area;
+      }
+      // Only bare copper ends: a few hundredths of a tile, where the old orange run
+      // covered a third of every tile.
+      expect(warm / len).toBeLessThan(0.02);
+      expect(dark).toBeGreaterThan(warm * 5);
+      // Loops rise off the tray: loose cables, not a slab.
+      let top = 0;
+      for (let v = 0; v < b.mat.length; v++) top = Math.max(top, b.pos[v * 3 + 1]);
+      expect(top).toBeGreaterThan(0.2);
+    }
+    // The cables hanging over a wall and the danger sign build too.
+    expect(PIT_MODELS.pitDrape().mat.length).toBeGreaterThan(0);
+    expect(PIT_MODELS.shockSign().mat.length).toBeGreaterThan(0);
   });
 });

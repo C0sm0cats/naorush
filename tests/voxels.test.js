@@ -149,6 +149,30 @@ describe('set dressing', () => {
     }
   });
 
+  it('edges every standable rooftop block with a lime safety line (JN-3)', () => {
+    const l = LEVELS.find((lv) => lv.theme === 'rooftop');
+    if (!l) throw new Error('no rooftop stage');
+    const sim = createSim(l, 'kevin');
+    const { vol } = build(l);
+    const at = (/** @type {number} */ c, /** @type {number} */ r) =>
+      c < 0 || c >= sim.w || r < 0 || r >= sim.h ? TILE.SOLID : sim.tiles[c + r * sim.w];
+    let edges = 0;
+    for (let r = 0; r < sim.h - 1; r++)
+      for (let c = 0; c < sim.w; c++) {
+        const style = l.map[sim.h - 1 - r][c];
+        // Cables ('^') lying on a roof carry the hazard colours instead.
+        if (at(c, r) !== TILE.SOLID || at(c, r + 1) !== TILE.EMPTY) continue;
+        if (style !== '#' && style !== 'H') continue;
+        const floats = r > 2 && at(c, r - 1) !== TILE.SOLID && at(c, r - 1) !== TILE.HAZARD;
+        // Coping line just above the tile, the lid's top row, or the catwalk's toe board.
+        const y = style === 'H' ? r * V + V - 1 : floats ? r * V + 6 : r * V + V;
+        const v = vol.get(c * V + 4, y, vol.sz - 1);
+        expect((v & 0xffffff).toString(16), `${c},${r} ${style}`).toBe(PALETTE.accent.toString(16));
+        edges++;
+      }
+    expect(edges).toBeGreaterThan(100);
+  });
+
   it('keeps foreground silhouettes below the floor line, on solid floor', () => {
     for (const l of LEVELS) {
       const sim = createSim(l, 'kevin');

@@ -1309,6 +1309,8 @@ function frame(now) {
   if (!view.showcase)
     watchCamera(camera.x, camera.y, camera.dist, renderer.width / renderer.height);
   drawPrefs.cues = Boolean(prefs.cues);
+  drawPrefs.flash = Boolean(prefs.flash);
+  drawPrefs.contrast = Boolean(prefs.contrast);
   // A projectile about to come in from off-screen: a short warning on its side.
   if (edgeCue.fresh) {
     edgeCue.fresh = false;

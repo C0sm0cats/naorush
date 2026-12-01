@@ -130,6 +130,63 @@ describe.each(LEVELS)('$name', (level) => {
     }
   });
 
+  it('never lands a hero stepping off a lift top onto a danger', () => {
+    // QA-3: walking off a deck at the top of its run, towards the ledge it serves, ends
+    // on that ledge or on a safe step below it, never in live cables. Only the sides with
+    // a ledge level with the top (or one tile under it) within three tiles count: a deck
+    // over the void or over a cable pit is a jump by design.
+    const IDLE = { left: false, right: false, up: false, down: false, jump: false, fire: false };
+    const probe = createSim(level, 'kevin');
+    /** @type {number[]} */
+    const floors = [TILE.SOLID, TILE.LOOSE, TILE.CRATE, TILE.HAZARD];
+    /** @type {number[]} */
+    const walls = [TILE.SOLID, TILE.CRATE];
+    (level.lifts ?? []).forEach((l, li) => {
+      const w = l.w ?? 2;
+      const top = Math.max(l.y, l.top);
+      const period = l.period ?? 5;
+      // The deck rides from y to top and back (a cosine): it peaks at half a period.
+      const peak = top === l.top ? period / 2 : 0;
+      for (const dir of [-1, 1]) {
+        const first = dir > 0 ? Math.ceil(l.x + w - 1e-6) : Math.floor(l.x) - 1;
+        const cols = [0, 1, 2].map((i) => first + i * dir);
+        const ledge = cols.some((c) =>
+          [Math.floor(top) - 1, Math.floor(top) - 2].some(
+            (r) => floors.includes(tileAt(probe, c, r)) && !walls.includes(tileAt(probe, c, r + 1)),
+          ),
+        );
+        if (!ledge) continue;
+        const tag = `lift ${l.x} (top ${top}), stepping ${dir > 0 ? 'right' : 'left'}`;
+        for (const c of cols)
+          for (let r = Math.floor(top) - 2; r <= Math.floor(top) + 1; r++)
+            expect(tileAt(probe, c, r), `${tag}: cables at ${c},${r}`).not.toBe(TILE.HAZARD);
+        for (const hero of HEROES)
+          for (const early of [0, 0.25, 0.5]) {
+            const sim = createSim(level, hero);
+            sim.doorOpen = true;
+            while (sim.time < peak + 2 * period - early - 1 / 120) step(sim, IDLE);
+            const deck = sim.things.filter((t) => t.kind === 'lift')[li];
+            Object.assign(sim.hero, {
+              x: dir > 0 ? deck.x + w - HERO.w - 0.05 : deck.x + 0.05,
+              y: deck.y,
+              vx: 0,
+              vy: 0,
+              state: 'ground',
+              invuln: 0,
+            });
+            sim.onLift = deck;
+            const hearts = sim.hero.hearts;
+            // Walk off until back on a floor (a deck that left before the ledge rides on).
+            for (let i = 0; i < 120 && (sim.onLift || sim.hero.state !== 'ground'); i++)
+              step(sim, { ...IDLE, left: dir < 0, right: dir > 0 });
+            const why = `${tag}, ${hero}, ${early} s before the top`;
+            expect(sim.deaths, why).toBe(0);
+            expect(sim.hero.hearts, why).toBe(hearts);
+          }
+      }
+    });
+  });
+
   it('keeps every row the same width', () => {
     // Twelve rows at least: an open stage may rise higher (the rooftop's stairwell tower).
     expect(level.map.length).toBeGreaterThanOrEqual(12);
@@ -246,6 +303,42 @@ describe('the story’s difficulty curve', () => {
     expect(finale.id).toBe('rooftop');
     expect(density.rooftop).toBeGreaterThanOrEqual(density.copil - 1e-9);
     expect(density.rooftop).toBeGreaterThanOrEqual(density.ts * 0.9);
+  });
+});
+
+describe('the rooftop finale', () => {
+  it('leaves a second of free running after every badge', () => {
+    // JN-7: back at a badge, running straight on for a second (about six tiles) never
+    // ends in cables, the void or a hit, with the traps at any phase. Only the rooftop
+    // holds to it so far (the parking and T&S each have a badge a pit closer).
+    const level = LEVELS.find((l) => l.id === 'rooftop');
+    if (!level) throw new Error('no rooftop');
+    const IDLE = { left: false, right: false, up: false, down: false, jump: false, fire: false };
+    const badges = createSim(level, 'kevin').things.filter((t) => t.kind === 'checkpoint');
+    expect(badges.length).toBeGreaterThan(2);
+    for (const hero of HEROES)
+      for (const badge of badges)
+        for (let delay = 0; delay < 4; delay += 0.4) {
+          const sim = createSim(level, hero);
+          sim.doorOpen = true;
+          for (let i = 0; i < delay * 60; i++) step(sim, IDLE);
+          // As a respawn leaves the hero: on the badge, briefly invulnerable to knocks.
+          Object.assign(sim.hero, {
+            x: badge.x - HERO.w / 2,
+            y: badge.y,
+            vx: 0,
+            vy: 0,
+            state: 'ground',
+            invuln: 1.5,
+          });
+          const hearts = sim.hero.hearts;
+          for (let i = 0; i < 60; i++) step(sim, { ...IDLE, right: true });
+          const why = `${hero}, badge at ${badge.x}, after ${delay.toFixed(1)} s`;
+          expect(sim.deaths, why).toBe(0);
+          // Not on its way down a hole either (the void takes a while to send you back).
+          expect(sim.hero.y, why).toBeGreaterThan(badge.y - 1);
+          expect(sim.hero.hearts, why).toBe(hearts);
+        }
   });
 });
 

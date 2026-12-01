@@ -113,17 +113,18 @@ La finale de l’histoire, à ciel ouvert : trous dans la toiture, nacelles au-d
 - **Moment mémorable** : la traversée du grand vide en nacelles à contretemps (Terrasse haute → Allée des parasols), puis l’Héliport.
 - **Gag propre** : le food truck garé au bord du toit (objet-gag de l’ambiance `dusk`), la flaque de champagne de la Terrasse VIP, et « buffet pour tout le monde ! ».
 - **Temps le plus rapide** : Kévin 119,1 s · Charline 116,4 s (trajet + combat parfait + sortie ; 120,3 et 114,8 s avant le tour 12).
-- **Combinaisons propres au toit** (PE-2) : descendre de la nacelle par-dessus des câbles (2), trappe cachée au bord d’un trou (2), îlot qui cède sous l’arrosage (6), câbles puis passerelle fragile sous un fauteuil (7), deux îlots fragiles sous les invitations (8), passerelle fragile puis réception au-delà des câbles (9), flaque de champagne devant un invité au téléphone (10).
+- **Combinaisons propres au toit** (PE-2) : tranchée de câbles entre deux clims (2), trappe cachée au bord d’un trou (2), îlot qui cède sous l’arrosage (6), câbles puis passerelle fragile sous un fauteuil (7), deux îlots fragiles sous les invitations (8), passerelle fragile puis réception au-delà des câbles (9), flaque de champagne devant un invité au téléphone (10).
+- **Arrivées sûres** (tour 12, QA-3 et JN-7) : au moins une seconde de course libre après chaque badge (`tests/level.test.js::leaves a second of free running after every badge`) ; aucun câble là où une nacelle arrive en haut (`::never lands a hero stepping off a lift top onto a danger`, toutes les étapes).
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 | Cage d’escalier | Descendre la cage d’escalier jusqu’au toit | Le palier du bas cède, chute d’une case : sur le toit, les dalles sont fragiles | Rien | — | Toute la salle | — |
-| 1 | Sortie de secours | Le premier trou dans la toiture | Le vide renvoie au badge (bulle) | Câbles devant un bloc de clim, fauteuil au bord du trou | — | Badge x 25 | Charline : café et secret sur une clim en hauteur (x 39, y 8) |
-| 2 | Toiture technique | Des clims comme pierres de gué | La nacelle (bulle) | Trappe cachée au bord du trou après le fauteuil, sauts de clim en clim, câbles là où la nacelle arrive en haut | Il faut sauter de la nacelle | Badge x 54 | — |
+| 1 | Sortie de secours | Le premier trou dans la toiture | Le vide renvoie au badge (bulle) | Câbles devant un bloc de clim, fauteuil au bord du trou | — | Badge x 20, au pied de la cage : sept cases de course libre avant les câbles | Charline : café et secret sur une clim en hauteur (x 39, y 8) |
+| 2 | Toiture technique | Des clims comme pierres de gué | La nacelle (bulle) | Trappe cachée au bord du trou après le fauteuil, sauts de clim en clim au-dessus du vide puis d’une tranchée de câbles (x 48–49) | La nacelle dépose sur un palier, une marche sous la terrasse (x 58–59) | Badge x 54 | — |
 | 3 | Terrasse haute | La terrasse, puis les nacelles au-dessus du grand vide | Les nacelles à contretemps (bulle) | Collègue et visio sur la terrasse, trois nacelles | Le grand vide de 15 cases | Le sol avant les nacelles | Kévin : niche sous la terrasse, derrière les cartons, sous un sprinkler (x 65) |
 | 4 | Allée des parasols | L’arrivée des nacelles | — | Trappe cachée au-dessus du vide, fauteuil, flaque devant la visio | La trappe est juste après le badge | Badge x 92 | — |
 | 5 | Toit végétalisé | Le jardin arrosé : dessus ou dessous la pergola | — | Visio, stagiaire au bord d’un trou, trois sprinklers, dalles, fauteuil | Deux routes | — | — |
-| 6 | Château d’eau | Un îlot entre deux trous sous l’arrosage | — | L’îlot cède au milieu, deux sprinklers, fauteuil en haut | On ne peut pas attendre sur l’îlot | Badge x 122 | — |
+| 6 | Château d’eau | Un îlot entre deux trous sous l’arrosage | — | L’îlot cède au milieu, deux sprinklers, fauteuil en haut | On ne peut pas attendre sur l’îlot | Badge x 117, sous le bout de la pergola : une seconde de course avant le premier trou | — |
 | 7 | Antenne relais | Une passerelle fragile au-dessus du vide | — | Câbles, passerelle, fauteuil qui charge, visio au bout | Le fauteuil fait céder la passerelle | — | — |
 | 8 | Panneaux solaires | Deux îlots fragiles entre les trous | — | Câbles devant la clim, îlots qui cèdent, invitations de la visio | La réception cède aussi | — | — |
 | 9 | Héliport | La nacelle vers l’héliport | — | Passerelle fragile, réception au-delà des câbles | On se pose sur l’hélipad | En haut de la nacelle | — |
