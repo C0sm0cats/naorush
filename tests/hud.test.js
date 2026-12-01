@@ -126,7 +126,7 @@ Object.assign(globalThis, {
   },
 });
 
-const { Hud, agree, keyLine } = await import('../src/app/hud.js');
+const { Hud, agree, deathLine, keyLine } = await import('../src/app/hud.js');
 const { autoRoll, readingOrder, renderChapters, renderCredits, renderTrophies, trapTab } =
   await import('../src/app/menus.js');
 const { buildResults, gapText, readMedal, renderResults, secretsFound } =
@@ -205,6 +205,44 @@ describe('hud toasts', () => {
     expect(hud.toastTime).toBeLessThanOrEqual(2.5);
     hud.event(ev('meeting'));
     expect(hud.toastEl.textContent.length).toBeLessThan(45);
+  });
+});
+
+describe('death toasts', () => {
+  it('words the death toast after its cause', () => {
+    // JN-5: a fall into the void said « Court-circuit ! » under a post-it « Le vide ».
+    const said = (/** @type {string} */ cause, short = false) => {
+      Object.assign(globalThis, { innerHeight: short ? 360 : 900 });
+      const hud = new Hud();
+      // The DOM stand-in is shared between HUDs: start from a blank toast.
+      hud.clearToast();
+      hud.event(ev('zap', 10, 1));
+      hud.event(ev('death', 10, 1, cause));
+      return showing(hud) ? hud.toastEl.textContent : '';
+    };
+    expect(said('cables')).toMatch(/^Court-circuit !/);
+    expect(said('void')).not.toMatch(/circuit/i);
+    expect(said('void')).toMatch(/vide/);
+    for (const cause of ['cables', 'void']) {
+      expect(said(cause)).toMatch(/Retour au dernier badge Chronotime\.$/);
+      expect(said(cause, true)).toMatch(/Retour au badge\.$/);
+      expect(said(cause, true).length).toBeLessThan(45);
+    }
+    expect(said('void', true)).not.toMatch(/circuit/i);
+    // A cause with no words of its own: the neutral line, never a short circuit.
+    expect(deathLine('mystery')).toBe('Retour au dernier badge Chronotime.');
+    expect(deathLine('mystery', true)).toBe('Retour au badge.');
+    expect(deathLine('trapdoor')).toMatch(/trappe/);
+    expect(deathLine('trapdoor', true).length).toBeLessThan(45);
+    expect(deathLine(undefined)).toBe('Retour au dernier badge Chronotime.');
+    expect(deathLine('fall')).not.toMatch(/circuit/i);
+    // A knock that empties the hearts is a game over, not a trip back to the badge.
+    expect(said('chair')).toBe('');
+    // A boss fight keeps it: the player must know where they come back.
+    const hud = new Hud();
+    hud.fight = true;
+    hud.event(ev('death', 10, 1, 'void'));
+    expect(hud.toastEl.textContent).toMatch(/vide/);
   });
 });
 
@@ -729,7 +767,7 @@ describe('Chronotime splits', () => {
     const s = runner(8);
     at(hud, s);
     at(hud, s, 1, 9.24);
-    expect(pill(hud)).toBe('Pointé 0:09,2');
+    expect(pill(hud)).toBe('⏱ 0:09,2');
     expect(hud.splitValue.style.color).toBe('');
     hud.tick(3);
     Object.assign(s, {
@@ -739,6 +777,25 @@ describe('Chronotime splits', () => {
     });
     at(hud, s, 2, 20);
     expect(hud.split.hidden).toBe(true);
+  });
+
+  it('never calls a split « Pointé », the word of the badge', () => {
+    // JN-2: « Pointé 0:22,5 » read as a badge passed; a death then went two pits back.
+    const hud = new Hud();
+    hud.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false });
+    const s = runner(8);
+    at(hud, s);
+    at(hud, s, 1, 22.5);
+    expect(hud.split.hidden).toBe(false);
+    for (const text of [pill(hud), hud.split.getAttribute('aria-label'), hud.split.title])
+      expect(text).not.toMatch(/point/i);
+    expect(pill(hud)).toBe('⏱ 0:22,5');
+    expect(hud.split.getAttribute('aria-label')).toBe(
+      'Temps de course à l’entrée de la salle : 0:22,5',
+    );
+    // The word stays the badge's own.
+    hud.event(ev('checkpoint', 28, 1));
+    expect(hud.toastEl.textContent).toMatch(/^Badgé/);
   });
 
   it('compares the daily challenge with that day only', () => {
@@ -758,7 +815,7 @@ describe('Chronotime splits', () => {
     s.time = 9;
     hud.update(0.016, s, daily, {});
     // No day key from the game: the stage's own record would be the wrong yardstick.
-    expect(pill(hud)).toBe('Pointé 0:09,0');
+    expect(pill(hud)).toBe('⏱ 0:09,0');
     hud.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false, daily: '2026-12-01' });
     s = runner(8);
     hud.update(0.016, s, daily, {});

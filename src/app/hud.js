@@ -2,6 +2,7 @@ import { CAST } from '../data/cast.js';
 import { load, store } from './storage.js';
 import { POSTER_HINTS, posterTitle } from '../data/inetum.js';
 import { HERO } from '../game/sim.js';
+import { LETHAL } from '../game/world.js';
 import { PATTERNS, consultLength } from '../game/boss.js';
 import { prefs } from './options.js';
 import { project } from '../gfx/mat4.js';
@@ -24,8 +25,41 @@ const EVENT_TEXT = {
   meeting: 'Parti en réunion. La voie est libre quelques secondes.',
   empty: 'Plus de CR : trouve une ramette de papier.',
   ammo: '+3 comptes rendus.',
-  zap: 'Court-circuit ! Retour au dernier badge Chronotime.',
 };
+
+/**
+ * Trips back to the badge, worded after what sent the hero there (`death` events carry
+ * the sim's cause, see CAUSES in barks.js): the post-it and the toast must agree.
+ * `[long, short]`; a cause with no words of its own gets the neutral line.
+ */
+const DEATH_TEXT = {
+  cables: [
+    'Court-circuit ! Retour au dernier badge Chronotime.',
+    'Court-circuit ! Retour au badge.',
+  ],
+  void: [
+    'Le vide, hors périmètre ! Retour au dernier badge Chronotime.',
+    'Le vide ! Retour au badge.',
+  ],
+  trapdoor: [
+    'La trappe a cédé ! Retour au dernier badge Chronotime.',
+    'La trappe a cédé ! Retour au badge.',
+  ],
+  fall: [
+    'Atterrissage raide ! Retour au dernier badge Chronotime.',
+    'Atterrissage raide ! Retour au badge.',
+  ],
+};
+const DEATH_NEUTRAL = ['Retour au dernier badge Chronotime.', 'Retour au badge.'];
+
+/**
+ * The toast of a trip back to the badge.
+ * @param {string | undefined} cause The `death` event's cause. @param {boolean} [short]
+ */
+export function deathLine(cause, short = false) {
+  const words = DEATH_TEXT[/** @type {keyof typeof DEATH_TEXT} */ (cause ?? '')] ?? DEATH_NEUTRAL;
+  return words[short ? 1 : 0];
+}
 
 /** One-time tips the first time a mechanic shows up (remembered across sessions). */
 const FIRST_TIME = {
@@ -58,7 +92,6 @@ const SHORT = {
   consult: 'Il consulte PRIMO : vas-y !',
   meeting: 'Parti en réunion : la voie est libre.',
   empty: 'Plus de CR : trouve une ramette.',
-  zap: 'Court-circuit ! Retour au badge.',
   checkpoint: 'Badgé ! Progression enregistrée.',
   chairRoll: 'Fauteuil lancé : saute par-dessus !',
   drawerOut: 'Tiroir en rythme : passe juste après.',
@@ -145,7 +178,7 @@ const FIGHT_EVENTS = new Set([
   'parry',
   'empty',
   'ammo',
-  'zap',
+  'death',
   'rackDrop',
   'cableWarn',
   'zoneWarn',
@@ -167,8 +200,10 @@ const SHORT_TOAST = 2.5;
 const CHECKPOINT_GAP = 12;
 const CHECKPOINT_TOAST = 2;
 /**
- * Chronotime splits: on entering a room for the first time, a small pill shows the
- * gap with the best run (« −0,8 s ») or, without a record yet, the time pointed.
+ * Run splits: on entering a room for the first time, a small pill shows the gap with
+ * the best run (« −0,8 s ») or, without a record yet, the run time (« ⏱ 0:22,5 »).
+ * Never the word « Pointé »: that is the badge's (the checkpoint), and a player who
+ * read it on the pill thought they had passed one (JN-2).
  * Mint when ahead, sky blue when behind: red, amber and white belong to the dangers.
  * The sign says it too, for colour blindness. Seconds on screen (real time).
  */
@@ -235,8 +270,7 @@ export class Hud {
     this.split = document.createElement('div');
     this.split.className = 'pill split';
     this.split.hidden = true;
-    this.split.title =
-      'Pointage Chronotime : écart avec ton meilleur passage à l’entrée de la salle';
+    this.split.title = 'Temps de course à l’entrée de la salle, ou écart avec ton record';
     this.splitLabel = document.createElement('span');
     this.splitValue = document.createElement('b');
     this.split.append(this.splitLabel, this.splitValue);
@@ -391,6 +425,12 @@ export class Hud {
       this.toast(this.short ? short : why, 'block');
       return;
     }
+    // Cables, the void: straight back to the badge. A knock that empties the hearts is
+    // a game over instead, and its own screen says so.
+    if (e.type === 'death') {
+      if (LETHAL.has(e.cause ?? '')) this.toast(deathLine(e.cause, this.short), 'death');
+      return;
+    }
     if (e.type === 'bossHit') {
       this.flashBoss();
       this.clearPrimo();
@@ -442,14 +482,14 @@ export class Hud {
     if (!current.enter(room, sim.time) || this.fight || sim.won) return;
     const gap = current.gap(room);
     const known = !Number.isNaN(gap);
-    this.splitLabel.textContent = known ? '' : 'Pointé ';
+    this.splitLabel.textContent = known ? '' : '⏱ ';
     this.splitValue.textContent = known ? gapText(gap) : pointText(sim.time);
     this.splitValue.style.color = known ? (gap <= SPLIT_TIE ? SPLIT_AHEAD : SPLIT_BEHIND) : '';
     this.split.setAttribute(
       'aria-label',
       known
         ? `${gap <= SPLIT_TIE ? 'En avance' : 'En retard'} sur ton record : ${this.splitValue.textContent}`
-        : `Pointé à ${this.splitValue.textContent}`,
+        : `Temps de course à l’entrée de la salle : ${this.splitValue.textContent}`,
     );
     this.split.hidden = false;
     this.splitTime = SPLIT_TIME / prefs.speed;
