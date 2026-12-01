@@ -131,6 +131,7 @@ const { autoRoll, readingOrder, renderChapters, renderCredits, renderTrophies, t
   await import('../src/app/menus.js');
 const { buildResults, gapText, readMedal, renderResults, secretsFound } =
   await import('../src/app/results.js');
+const { LEVELS } = await import('../src/data/levels/index.js');
 
 beforeEach(() => {
   els = {};
@@ -666,5 +667,142 @@ describe('results card', () => {
     expect(secretsFound('copil', 'charline')).toBe(1);
     expect(card.children[0]).toBe(medal);
     expect(medal.hidden).toBe(true);
+  });
+});
+
+describe('Chronotime splits', () => {
+  const copil = /** @type {import('../src/data/levels/index.js').Level} */ (
+    LEVELS.find((l) => l.id === 'copil')
+  );
+  const level = { rooms: copil.rooms, roomW: 20, keyLabel: 'Badge' };
+  /** @param {number} x @param {Record<string, unknown>} [o] */
+  const runner = (x, o = {}) =>
+    sim({ heroId: 'kevin', hardcore: false, hero: { hearts: 3, x, y: 1 }, ...o });
+  /** Moves the hero to the middle of a room at a time, and lets the HUD look. */
+  const at = (
+    /** @type {InstanceType<typeof Hud>} */ hud,
+    /** @type {any} */ s,
+    room = 0,
+    time = 0,
+  ) => {
+    s.hero.x = room * 20 + 8;
+    s.time = time;
+    hud.update(0.016, s, level, {});
+  };
+  /** What the split pill reads. @param {InstanceType<typeof Hud>} hud */
+  const pill = (hud) => /** @type {any} */ (hud.split).text;
+  /** @param {number} n */
+  const record = (n) => [0, ...Array.from({ length: n - 1 }, (_, i) => (i + 1) * 10), n * 10];
+
+  it('shows the split of each room against the record', () => {
+    saved['naorush.splits'] = JSON.stringify({ 'copil:kevin': record(copil.rooms.length) });
+    const hud = new Hud();
+    hud.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false });
+    const s = runner(8);
+    at(hud, s);
+    expect(hud.split.hidden).toBe(true);
+    // Room 1 reached 0.8 s ahead of the record: mint, with the sign.
+    at(hud, s, 1, 9.2);
+    expect(hud.split.hidden).toBe(false);
+    expect(pill(hud)).toBe('−0,8 s');
+    expect(hud.splitValue.style.color).toBe('#5ef0a0');
+    expect(hud.split.getAttribute('aria-label')).toBe('En avance sur ton record : −0,8 s');
+    // It goes after a moment (real time), and the DOM is left alone in between.
+    hud.tick(1);
+    expect(hud.split.hidden).toBe(false);
+    hud.tick(2);
+    expect(hud.split.hidden).toBe(true);
+    // Room 2, 1.5 s behind: sky blue, never the amber or red of the dangers.
+    at(hud, s, 2, 21.5);
+    expect(pill(hud)).toBe('+1,5 s');
+    expect(hud.splitValue.style.color).toBe('#8ec5ff');
+    // Back in a room already pointed: nothing new.
+    hud.tick(3);
+    at(hud, s, 1, 25);
+    at(hud, s, 2, 27);
+    expect(hud.split.hidden).toBe(true);
+  });
+
+  it('points the time without a record, and stays quiet in a boss fight', () => {
+    const hud = new Hud();
+    hud.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false });
+    const s = runner(8);
+    at(hud, s);
+    at(hud, s, 1, 9.24);
+    expect(pill(hud)).toBe('Pointé 0:09,2');
+    expect(hud.splitValue.style.color).toBe('');
+    hud.tick(3);
+    Object.assign(s, {
+      boss: { id: 'techServicesDirector', hp: 6, arena: [80, 99] },
+      bossActive: true,
+      things: [{ kind: 'boss', alive: true, x: 90, y: 1, hp: 6, phase: 1, state: 'walk', t: 0 }],
+    });
+    at(hud, s, 2, 20);
+    expect(hud.split.hidden).toBe(true);
+  });
+
+  it('compares the daily challenge with that day only', () => {
+    saved['naorush.splits'] = JSON.stringify({
+      'copil:kevin': record(copil.rooms.length),
+      'daily:2026-12-01': copil.rooms
+        .map(() => 5)
+        .concat(99)
+        .map((v, i) => (i ? v * i : 0)),
+    });
+    const daily = { ...level, timer: true };
+    const hud = new Hud();
+    hud.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false });
+    let s = runner(8);
+    hud.update(0.016, s, daily, {});
+    s.hero.x = 28;
+    s.time = 9;
+    hud.update(0.016, s, daily, {});
+    // No day key from the game: the stage's own record would be the wrong yardstick.
+    expect(pill(hud)).toBe('Pointé 0:09,0');
+    hud.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false, daily: '2026-12-01' });
+    s = runner(8);
+    hud.update(0.016, s, daily, {});
+    s.hero.x = 28;
+    s.time = 6;
+    hud.update(0.016, s, daily, {});
+    expect(pill(hud)).toBe('+1,0 s');
+  });
+
+  it('puts the room by room line on the results card and keeps the best splits', () => {
+    const n = copil.rooms.length;
+    const hud = new Hud();
+    hud.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false });
+    /** Plays the stage, room after room, a given time in each. @param {number[]} times */
+    const play = (times) => {
+      const s = runner(8, { deaths: 0, secrets: 0, secretTotal: 0 });
+      at(hud, s);
+      let t = 0;
+      for (let r = 1; r < n; r++) at(hud, s, r, (t += times[r - 1]));
+      s.time = t + times[n - 1];
+      const stats = fakeEl('dl');
+      fakeEl('div').append(stats);
+      return renderResults(/** @type {any} */ (stats), { sim: s, levelId: 'copil', hero: 'kevin' });
+    };
+    // Before any split was saved (an older save): the first ones are kept.
+    saved['naorush.best'] = JSON.stringify({ 'copil:kevin': 200 });
+    const first = play(Array(n).fill(10));
+    expect(first.rows[4]).toEqual(['Salle par salle', 'Premier pointage enregistré']);
+    expect(JSON.parse(saved['naorush.splits'])['copil:kevin']).toEqual(record(n));
+    // Slower in room 2: where to win time back. The record stays.
+    const slow = play(Array.from({ length: n }, (_, i) => (i === 2 ? 13 : 10)));
+    expect(slow.rows[4]).toEqual([
+      'Salle par salle',
+      `À gagner : « ${copil.rooms[2]} » (+3,0 s)`,
+      false,
+    ]);
+    expect(JSON.parse(saved['naorush.splits'])['copil:kevin']).toEqual(record(n));
+    // Faster everywhere: a gold line, and the new splits are the record.
+    const fast = play(Array(n).fill(9));
+    expect(fast.rows[4]).toEqual([
+      'Salle par salle',
+      `${n} salles sur ${n} plus rapides, sans exception !`,
+      true,
+    ]);
+    expect(JSON.parse(saved['naorush.splits'])['copil:kevin'][n]).toBe(9 * n);
   });
 });

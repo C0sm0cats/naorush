@@ -6,6 +6,7 @@ import { PATTERNS, consultLength } from '../game/boss.js';
 import { prefs } from './options.js';
 import { project } from '../gfx/mat4.js';
 import { fillKeys } from './input.js';
+import { current, gapText, loadRecord, pointText, roomAt, splitKey } from './splits.js';
 
 /** @param {string} id */
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
@@ -165,6 +166,18 @@ const SHORT_TOAST = 2.5;
  */
 const CHECKPOINT_GAP = 12;
 const CHECKPOINT_TOAST = 2;
+/**
+ * Chronotime splits: on entering a room for the first time, a small pill shows the
+ * gap with the best run (« −0,8 s ») or, without a record yet, the time pointed.
+ * Mint when ahead, sky blue when behind: red, amber and white belong to the dangers.
+ * The sign says it too, for colour blindness. Seconds on screen (real time).
+ */
+const SPLIT_TIME = 2.5;
+const SPLIT_AHEAD = '#5ef0a0';
+const SPLIT_BEHIND = '#8ec5ff';
+/** A gap this small is a tie: the HUD sees the room change on a frame, not a step. */
+const SPLIT_TIE = 0.05;
+
 const CHECKPOINT_LINES = [
   'Badgé ! Pointage enregistré.',
   'Bip ! Chronotime a tout noté.',
@@ -218,6 +231,20 @@ export class Hud {
     this.bossConsult = $('bossConsult');
     this.bossConsultBar = $('bossConsultBar');
     this.lastPhase = '';
+    /** The split pill, next to the room name (its own pill: on phones the room name hides). */
+    this.split = document.createElement('div');
+    this.split.className = 'pill split';
+    this.split.hidden = true;
+    this.split.title =
+      'Pointage Chronotime : écart avec ton meilleur passage à l’entrée de la salle';
+    this.splitLabel = document.createElement('span');
+    this.splitValue = document.createElement('b');
+    this.split.append(this.splitLabel, this.splitValue);
+    const right = this.room.parentElement;
+    if (right) right.insertBefore(this.split, this.room);
+    else document.body.append(this.split);
+    /** Seconds left on the split pill. */
+    this.splitTime = 0;
   }
 
   clearToast() {
@@ -272,6 +299,7 @@ export class Hud {
   /** @param {number} dt */
   countdown(dt) {
     this.sinceBadge += dt;
+    if (this.splitTime > 0 && (this.splitTime -= dt) <= 0) this.split.hidden = true;
     if (this.toastTime > 0 && (this.toastTime -= dt) <= 0) this.clearToast();
   }
 
@@ -305,9 +333,11 @@ export class Hud {
   /**
    * Stage-specific wording. Called on every (re)start: badges announced on the same
    * stage stay quiet the next time round.
-   * @param {{keyLabel: string, bottle: boolean, id?: string}} stage
+   * `daily`: the day's challenge key, so its splits compare with that day's record.
+   * @param {{keyLabel: string, bottle: boolean, id?: string, daily?: string}} stage
    */
   setStage(stage) {
+    this.hideSplit();
     this.stage = stage;
     const id = stage.id ?? stage.keyLabel;
     if (id !== this.badgedStage) this.badged.clear();
@@ -383,6 +413,46 @@ export class Hud {
     if (e.type === 'checkpoint') return this.checkpoint(e);
     const text = EVENT_TEXT[/** @type {keyof typeof EVENT_TEXT} */ (e.type)];
     if (text) this.toast(withKeys(this.line(e.type, text)), e.type);
+  }
+
+  hideSplit() {
+    this.splitTime = 0;
+    this.split.hidden = true;
+  }
+
+  /**
+   * Follows the run room by room (see splits.js): a new simulation starts a new run;
+   * the first entry into a room shows its split. The DOM changes only then.
+   * @param {import('../game/sim.js').Sim} sim @param {{rooms: string[], timer?: boolean}} level
+   * @param {number} room
+   */
+  splitStep(sim, level, room) {
+    if (sim !== current.sim) {
+      const s = this.stage;
+      // The daily challenge has its own records: without its key, nothing to compare.
+      const key =
+        !s?.id || (level.timer && !s.daily)
+          ? ''
+          : splitKey(s.id, sim.heroId, sim.hardcore, s.daily);
+      const n = level.rooms.length;
+      current.reset(sim, key, n, room, 0, key ? loadRecord(key, n) : null);
+      this.hideSplit();
+      return;
+    }
+    if (!current.enter(room, sim.time) || this.fight || sim.won) return;
+    const gap = current.gap(room);
+    const known = !Number.isNaN(gap);
+    this.splitLabel.textContent = known ? '' : 'Pointé ';
+    this.splitValue.textContent = known ? gapText(gap) : pointText(sim.time);
+    this.splitValue.style.color = known ? (gap <= SPLIT_TIE ? SPLIT_AHEAD : SPLIT_BEHIND) : '';
+    this.split.setAttribute(
+      'aria-label',
+      known
+        ? `${gap <= SPLIT_TIE ? 'En avance' : 'En retard'} sur ton record : ${this.splitValue.textContent}`
+        : `Pointé à ${this.splitValue.textContent}`,
+    );
+    this.split.hidden = false;
+    this.splitTime = SPLIT_TIME / prefs.speed;
   }
 
   /** The conviction bar jolts when an argument lands. */
@@ -465,10 +535,7 @@ export class Hud {
     const arrow = !target || Math.abs(target.x - hx) < 3 ? '' : target.x > hx ? ' ▶' : ' ◀';
     const label = sim.hasKey ? `${level.keyLabel} ✓ · Sortie${arrow}` : `${level.keyLabel}${arrow}`;
     if (this.key.textContent !== label) this.key.textContent = label;
-    const room = Math.min(
-      level.rooms.length - 1,
-      Math.floor((sim.hero.x + HERO.w / 2) / level.roomW),
-    );
+    const room = roomAt(sim.hero.x + HERO.w / 2, level.roomW, level.rooms.length);
     // Against the clock (daily challenge): the room label becomes a stopwatch.
     this.room.textContent = level.timer
       ? `${Math.floor(sim.time / 60)}:${String(Math.floor(sim.time % 60)).padStart(2, '0')}.${Math.floor((sim.time % 1) * 10)}`
@@ -479,6 +546,7 @@ export class Hud {
     // Convinced (or never started): nothing left to say about his PRIMO window.
     if (!fight) this.clearPrimo();
     this.fight = fight;
+    this.splitStep(sim, level, room);
     this.bossbar.hidden = !fight;
     document.body.classList.toggle('boss', fight);
     if (fight && sim.boss) {

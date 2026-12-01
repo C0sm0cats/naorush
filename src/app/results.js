@@ -1,6 +1,9 @@
 import { CAST } from '../data/cast.js';
 import { LEVELS, ROOM_W } from '../data/levels/index.js';
 import { load, store } from './storage.js';
+import { compare, current, gapText, loadRecord, saveRecord, summary } from './splits.js';
+
+export { gapText };
 
 /**
  * Stage results card: medal, time and gap to the record, and the secrets each hero
@@ -34,10 +37,6 @@ const HELP = {
 /** @param {number} s */
 export const clock = (s) =>
   `${Math.floor(s / 60)} min ${String(Math.floor(s % 60)).padStart(2, '0')} s`;
-
-/** Signed gap in seconds, French style: « −1,2 s », « +3,4 s ». @param {number} gap */
-export const gapText = (gap) =>
-  `${gap < 0 ? '−' : '+'}${Math.abs(gap).toFixed(1).replace('.', ',')} s`;
 
 /**
  * Reads whatever the medal API hands back: a tier name, or an object with a tier
@@ -116,10 +115,13 @@ export function noteSecrets(levelId, hero, columns) {
 
 /**
  * What the card shows, from a finished run and the record before it. Pure.
- * `hint`: the room of a secret the hero hasn't found yet, if any.
+ * `hint`: the room of a secret the hero hasn't found yet, if any. `splits`: the room
+ * by room line against the best splits (splits.js `summary`), or `first` for a run
+ * whose splits are the first ones saved.
  * @param {{time: number, deaths: number, tickets: number, secrets: number, secretTotal: number,
  *   best?: number, perHero?: Record<HeroId, number>, medal?: Medal | null,
- *   targets?: {gold?: number, silver?: number}, hint?: string}} r
+ *   targets?: {gold?: number, silver?: number}, hint?: string,
+ *   splits?: [text: string, all: boolean] | 'first' | null}} r
  */
 export function buildResults(r) {
   const record = !(/** @type {number} */ (r.best) <= r.time);
@@ -139,6 +141,9 @@ export function buildResults(r) {
     ],
     ['Retours au badge', r.deaths ? String(r.deaths) : 'Aucun, sans faute !', !r.deaths],
   ];
+  // Chronotime splits, just under the record they explain.
+  if (r.splits === 'first') rows.splice(4, 0, ['Salle par salle', 'Premier pointage enregistré']);
+  else if (r.splits) rows.splice(4, 0, ['Salle par salle', r.splits[0], r.splits[1]]);
   if (r.perHero && r.secretTotal > 0) {
     const per = /** @type {Record<HeroId, number>} */ (r.perHero);
     const all = HEROES.every((h) => per[h] >= r.secretTotal);
@@ -189,6 +194,16 @@ export function renderResults(stats, ctx) {
     ? `daily:${ctx.daily}`
     : `${levelId}:${hero}${sim.hardcore ? ':sansfilet' : ''}`;
   const best = typeof bests[key] === 'number' ? bests[key] : undefined;
+  // This run's splits, if the HUD followed it (splits.js), against the best ones.
+  const names = LEVELS.find((l) => l.id === levelId)?.rooms ?? [];
+  const run = current.sim === sim && current.rooms === names.length ? current.entries : null;
+  const before = run ? loadRecord(key, names.length) : null;
+  const splits = run
+    ? before
+      ? summary(compare(run, sim.time, before, names), names)
+      : 'first'
+    : null;
+  if (run) saveRecord(key, run, sim.time);
   // The secrets of this run go into the hero's notebook before counting.
   const secrets = sim.things.filter((t) => t.kind === 'secret');
   const columns = secrets.filter((t) => !t.alive).map((t) => Math.floor(t.x));
@@ -205,6 +220,7 @@ export function renderResults(stats, ctx) {
     medal: readMedal(ctx.medal),
     targets: ctx.targets,
     hint: secretHint(levelId, notebook(levelId, hero), all),
+    splits,
   });
   if (r.record) {
     bests[key] = sim.time;
