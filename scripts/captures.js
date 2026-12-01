@@ -2,7 +2,9 @@
 // the visual review of a round (a production-like build with the dev hook, see README):
 //   node scripts/captures.js http://localhost:5231/ /tmp/captures
 // Options: --devices=pc,portrait,paysage  --stages=0,2,4  --skip=screens,rooms,bosses
-//          --full (every room in landscape too; by default one room per stage there).
+//          --rooms=3,5 (only these rooms, counted from 0 like the dev links' `room`)
+//          --full (every room in landscape too; by default one room per stage there)
+//          --link-base=http://localhost:5220/ (dev server the index's direct links open).
 // Writes JPEGs per device, <dir>/INDEX.md (one line per image) and contact sheets in
 // <dir>/planches/. A capture that fails is listed as such and the run goes on; running
 // again into the same folder replaces the images it retakes and keeps the others.
@@ -10,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, devices } from 'playwright';
+import { devLink } from '../src/app/devlinks.js';
 import { LEVELS, ROOM_W } from '../src/data/levels/index.js';
 import { PATTERNS } from '../src/game/boss.js';
 
@@ -23,12 +26,13 @@ import { PATTERNS } from '../src/game/boss.js';
  * @property {string} sees What the image shows (or why it failed).
  * @property {boolean} ok
  * @property {number} order
+ * @property {string} [link] Dev direct link to the same spot (query string, see src/app/devlinks.js).
  */
 
 const [url, out] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 if (!url || !out) {
   console.error(
-    'usage: node scripts/captures.js <url> <dossier> [--devices=] [--stages=] [--skip=]',
+    'usage: node scripts/captures.js <url> <dossier> [--devices=] [--stages=] [--rooms=] [--skip=]',
   );
   process.exit(2);
 }
@@ -42,6 +46,8 @@ const flag = (name) =>
 const skip = new Set(flag('skip') ?? []);
 const full = process.argv.includes('--full');
 const onlyStages = flag('stages')?.map(Number);
+const onlyRooms = flag('rooms')?.map(Number);
+const linkBase = flag('link-base')?.[0] ?? 'http://localhost:5220/';
 
 const PIXEL7 = devices['Pixel 7'].userAgent;
 /**
@@ -237,6 +243,25 @@ for (const deviceId of deviceIds) {
     );
 
   /**
+   * Waits (5 s at most) for the screen's finite CSS and Web animations to end: a card
+   * caught mid fade-in looks translucent (ST-1). Endless ones (pulses, spinners) don't count.
+   */
+  const animationsDone = () =>
+    page
+      .waitForFunction(
+        () =>
+          document
+            .getAnimations()
+            .every(
+              (a) =>
+                a.playState !== 'running' ||
+                !Number.isFinite(Number(a.effect?.getComputedTiming().endTime)),
+            ),
+        null,
+        { timeout: 5000, polling: 100 },
+      )
+      .catch(() => {});
+  /**
    * Takes one capture and records it; never throws.
    * @param {Omit<Entry, 'order'|'ok'|'sees'|'device'>} what
    * @param {() => Promise<unknown>} prepare Gets the page ready; may throw.
@@ -246,6 +271,7 @@ for (const deviceId of deviceIds) {
     try {
       await prepare();
       const sees = await describe().catch((e) => `(description impossible : ${e.message})`);
+      await animationsDone();
       await page.screenshot({ path: join(out, what.file), type: 'jpeg', quality: 70 });
       record({ ...what, device: deviceId, sees, ok: true });
       log(`${what.file}`);
@@ -503,7 +529,11 @@ for (const deviceId of deviceIds) {
     const rooms = level.rooms
       .map((name, r) => ({ name, r }))
       .filter(({ r }) => r !== arenaRoom || !level.boss);
-    const picked = device.allRooms ? rooms : [rooms[Math.floor(rooms.length / 2)]];
+    const picked = onlyRooms
+      ? rooms.filter(({ r }) => onlyRooms.includes(r))
+      : device.allRooms
+        ? rooms
+        : [rooms[Math.floor(rooms.length / 2)]];
     if (!skip.has('rooms'))
       for (const { name, r } of picked) {
         await shot(
@@ -512,6 +542,7 @@ for (const deviceId of deviceIds) {
             group,
             stage: stageName,
             place: `salle ${r + 1} « ${name} »`,
+            link: devLink({ stage: s, room: r, hero: device.hero, freeze: true }),
           },
           async () => {
             const spots = await spotsIn(r);
@@ -617,6 +648,15 @@ for (const deviceId of deviceIds) {
             group: bossGroup,
             stage: stageName,
             place: `${who} : ${place}`,
+            // The phase the shot is about (the entry: the first; the end: the last).
+            link: devLink({
+              stage: s,
+              hero: device.hero,
+              boss: Number(
+                /phase-(\d)/.exec(step)?.[1] ??
+                  (step.startsWith('1') ? 1 : PATTERNS[bossId].phases.length + 1),
+              ),
+            }),
           },
           prepare,
           async () => `${heroName} · ${await scene()}`,
@@ -775,11 +815,13 @@ writeFileSync(
     '',
     '## Images',
     '',
-    '| Image | Étape | Salle / écran | Appareil | Ce qu’on y voit |',
-    '| --- | --- | --- | --- | --- |',
+    `Lien : la même place en mode dev (\`${linkBase}\`, voir \`src/app/devlinks.js\`).`,
+    '',
+    '| Image | Étape | Salle / écran | Appareil | Lien | Ce qu’on y voit |',
+    '| --- | --- | --- | --- | --- | --- |',
     ...all.map(
       (e) =>
-        `| ${e.ok ? `[${e.file}](${e.file})` : `~~${e.file}~~`} | ${cell(e.stage)} | ${cell(e.place)} | ${DEVICES[e.device]?.label ?? e.device} | ${cell(e.sees)} |`,
+        `| ${e.ok ? `[${e.file}](${e.file})` : `~~${e.file}~~`} | ${cell(e.stage)} | ${cell(e.place)} | ${DEVICES[e.device]?.label ?? e.device} | ${e.link ? `[lien](${linkBase}${e.link})` : '—'} | ${cell(e.sees)} |`,
     ),
     '',
   ].join('\n'),

@@ -233,6 +233,7 @@ async function loadStage(i) {
     id: level.id,
     keyLabel: level.keyLabel,
     bottle: sim.things.some((t) => t.kind === 'bottle'),
+    daily: challenge?.key,
   });
   pending = null;
   hitstop = 0;
@@ -852,6 +853,8 @@ const HITSTOP = {
   internStun: 0.05,
 };
 let hitstop = 0;
+/** Dev links (src/app/devlinks.js): the simulation is held while `hold` is set. */
+const devState = { hold: false };
 let dustTimer = 0;
 let stepTimer = 0;
 let consultTick = 0;
@@ -1139,6 +1142,7 @@ function frame(now) {
         acc += dt * speed() * primoCue.update(sim, dt);
         if (primoCue.started) hud.toast(fillKeys(PRIMO_PROMPT), 'consult');
       }
+      if (devState.hold) acc = 0;
       if (sim.assist) helped.relaxed = true;
       if (speed() < 1) helped.slow = true;
       while (acc >= DT && !pending && hitstop <= 0 && gameOverTimer <= 0) {
@@ -1358,19 +1362,29 @@ requestAnimationFrame(frame);
 if (import.meta.env.PROD && 'serviceWorker' in navigator)
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 
-if (import.meta.env.DEV)
-  Object.assign(globalThis, {
-    __nao: {
-      get sim() {
-        return sim;
-      },
-      get screen() {
-        return screen;
-      },
-      input,
-      camera,
-      /** @param {number} i */
-      stage: (i) => startFrom(i),
-      credits: () => credits(),
+if (import.meta.env.DEV) {
+  const nao = {
+    get sim() {
+      return sim;
     },
-  });
+    get screen() {
+      return screen;
+    },
+    input,
+    camera,
+    /** @param {number} i */
+    stage: (i) => startFrom(i),
+    credits: () => credits(),
+    /** @param {'kevin'|'charline'} h */
+    setHero: (h) => {
+      heroId = h;
+      markHero();
+    },
+    /** @param {import('./game/sim.js').SimEvent} e */
+    onEvent: (e) => onEvent(e),
+    dev: devState,
+  };
+  Object.assign(globalThis, { __nao: nao });
+  // Direct links (?stage=&room=&hero=&boss=&freeze=) and __nao.frame(n), dev builds only.
+  import('./app/devlinks.js').then((m) => m.installDevLinks(nao, location.search));
+}

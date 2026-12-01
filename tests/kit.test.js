@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'vitest';
+import { devLink, parseDevLink, spotIn } from '../src/app/devlinks.js';
+import { LEVELS, ROOM_W } from '../src/data/levels/index.js';
+import { PATTERNS } from '../src/game/boss.js';
+import { step } from '../src/game/sim.js';
+import { solve } from '../src/game/solver.js';
+import { bot, rng, runsOf } from './kit/bot.js';
+import {
+  deathsByRoom,
+  journal,
+  loadStage,
+  placeAt,
+  play,
+  restore,
+  roomOf,
+  roomsOf,
+  setBossPhase,
+  snapshot,
+  stageOf,
+} from './kit/index.js';
+import { IDLE, fill, input, room, sim } from './mechanics-kit.js';
+
+/** A few seconds of varied play, as a list of inputs. */
+const SCRIPT = [
+  ...Array.from({ length: 40 }, () => input({ right: true })),
+  ...Array.from({ length: 20 }, () => input({ right: true, jump: true })),
+  ...Array.from({ length: 40 }, () => input({ left: true })),
+  ...Array.from({ length: 20 }, () => IDLE),
+];
+
+describe('targeting kit (IN-0)', () => {
+  it('loads a real stage, places the hero in a room, snapshots and restores identically', () => {
+    expect(stageOf('ts').index).toBe(2);
+    expect(() => loadStage(99)).toThrow(RangeError);
+    expect(loadStage('parking', 'c').heroId).toBe('charline');
+    for (const [i, level] of LEVELS.entries()) {
+      // Every room of every stage has a floor to drop a hero on.
+      const s = loadStage(i, 'kevin');
+      for (let r = 0; r < level.rooms.length; r++)
+        expect(spotIn(s, r), `${level.id} room ${r}`).not.toBeNull();
+      expect(roomsOf(i)).toHaveLength(level.rooms.length);
+    }
+    const s = loadStage(0, 'kevin');
+    const at = placeAt(s, 3);
+    expect(roomOf(at.x)).toBe(3);
+    expect(s.hero).toMatchObject({ x: at.x, y: at.y, state: 'ground', vx: 0, vy: 0 });
+    expect(s.checkpoint).toEqual(at);
+    // A badge reader left behind counts as used: the doors are open.
+    for (const [i, level] of LEVELS.entries()) {
+      const t = loadStage(i);
+      const reader = t.things.find((k) => k.kind === 'reader');
+      const beyond = reader ? roomOf(reader.x) + 1 : level.rooms.length;
+      if (beyond >= level.rooms.length) continue;
+      expect(t.doorOpen).toBe(false);
+      placeAt(t, beyond);
+      expect(t.doorOpen, level.id).toBe(true);
+      expect(reader?.state).toBe('on');
+    }
+    // Standing there a second hurts nobody and leaves the hero in the room.
+    play(
+      s,
+      Array.from({ length: 60 }, () => IDLE),
+    );
+    expect(s.hero.state).toBe('ground');
+    expect(roomOf(s.hero.x)).toBe(3);
+
+    const snap = snapshot(s);
+    play(s, SCRIPT);
+    const after = structuredClone(s);
+    expect(after.time).toBeGreaterThan(snap.time);
+    const same = restore(s, snap);
+    expect(same).toBe(s);
+    expect(s).toEqual(snap);
+    play(s, SCRIPT);
+    expect(s).toEqual(after);
+    // The snapshot itself never moved.
+    expect(snap.time).toBeLessThan(after.time);
+    expect(() => placeAt(s, 99)).toThrow(RangeError);
+  });
+
+  it('sets a boss to a phase', () => {
+    const bossStages = LEVELS.map((l, i) => ({ l, i })).filter(({ l }) => l.boss);
+    expect(bossStages.length).toBeGreaterThan(0);
+    for (const { l, i } of bossStages) {
+      const boss = /** @type {NonNullable<typeof l.boss>} */ (l.boss);
+      const last = PATTERNS[boss.id].phases.length + 1;
+      for (let phase = 1; phase <= last; phase++)
+        for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
+          const s = loadStage(i, hero);
+          const events = setBossPhase(s, phase);
+          const b = s.things.find((t) => t.kind === 'boss');
+          expect(s.bossActive, `${l.id} ${phase}`).toBe(true);
+          expect(b?.phase).toBe(phase);
+          expect(events.some((e) => e.type === 'bossStart')).toBe(true);
+          expect(events.filter((e) => e.type === 'bossPhase')).toHaveLength(phase - 1);
+          expect(s.hero.x).toBeGreaterThan(boss.arena[0]);
+          // The fight goes on from there: the hero (safe here) stays in the arena.
+          s.assist = true;
+          play(
+            s,
+            Array.from({ length: 120 }, () => IDLE),
+          );
+          expect(s.hero.x).toBeGreaterThan(boss.arena[0]);
+          expect(b?.hp).toBeGreaterThan(0);
+        }
+      expect(() => setBossPhase(loadStage(i), last + 1)).toThrow(RangeError);
+    }
+    expect(() => setBossPhase(loadStage(0), 1)).toThrow(/no boss/);
+  });
+
+  it('journals deaths and hits with their room and cause', () => {
+    // Walk right into live cables: a death in room 0, by cables.
+    const s = sim(room(16, fill('^', 6, 9, 2, 2)));
+    const log = play(
+      s,
+      Array.from({ length: 120 }, () => input({ right: true })),
+    );
+    const deaths = log.entries.filter((e) => e.type === 'death');
+    expect(deaths).toHaveLength(1);
+    expect(deaths[0]).toMatchObject({ room: 0, cause: 'cables' });
+    expect(log.entries[0]).toMatchObject({ type: 'room', room: 0 });
+    expect(deathsByRoom(log.entries).get(0)).toEqual({ deaths: 1, causes: { cables: 1 } });
+    // Rooms entered are journaled as the hero crosses them.
+    const wide = sim(room(ROOM_W * 2 + 4));
+    const walk = journal();
+    for (let i = 0; i < 600 && wide.hero.x < ROOM_W + 2; i++) {
+      step(wide, input({ right: true }));
+      walk.note(wide);
+    }
+    expect(walk.entries.filter((e) => e.type === 'room').map((e) => e.room)).toEqual([0, 1]);
+  });
+
+  it('reads and writes direct links', () => {
+    expect(parseDevLink('')).toBeNull();
+    expect(parseDevLink('?gallery')).toBeNull();
+    expect(parseDevLink('?stage=4&room=3&hero=c&boss=2&freeze=1')).toEqual({
+      stage: 4,
+      room: 3,
+      hero: 'charline',
+      boss: 2,
+      freeze: true,
+      assist: false,
+    });
+    expect(parseDevLink('?stage=1&hero=kevin&freeze=0&assist')).toMatchObject({
+      stage: 1,
+      room: undefined,
+      hero: 'kevin',
+      freeze: false,
+      assist: true,
+    });
+    const link = { stage: 2, room: 5, hero: /** @type {const} */ ('kevin'), freeze: true };
+    expect(devLink(link)).toBe('?stage=2&room=5&hero=k&freeze=1');
+    expect(parseDevLink(devLink(link))).toMatchObject(link);
+  });
+
+  it('bot finishes the parking with both heroes and logs its deaths', () => {
+    const r = rng(7);
+    const a = [r(), r(), r()];
+    const r2 = rng(7);
+    expect([r2(), r2(), r2()]).toEqual(a);
+    expect(runsOf([IDLE, IDLE, input({ jump: true }), IDLE])).toEqual([
+      { input: IDLE, n: 2 },
+      { input: input({ jump: true }), n: 1 },
+      { input: IDLE, n: 1 },
+    ]);
+    for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
+      const plan = solve(loadStage(0, hero), { maxNodes: 200000 });
+      expect(plan.won).toBe(true);
+      // Without reaction time or jitter, the bot is the solver: no death.
+      const perfect = bot(loadStage(0, hero), { plan: plan.inputs, reaction: 0, jitter: 0 });
+      expect(perfect).toMatchObject({ won: true, deaths: 0, repairs: 0 });
+      // An imperfect run finishes too, every death on the journal with a room and a cause.
+      const o = { plan: plan.inputs, seed: 2, reaction: 0.05, jitter: 1, maxTime: 400 };
+      const run = bot(loadStage(0, hero), o);
+      expect(run.won, hero).toBe(true);
+      expect(run.time).toBeGreaterThan(perfect.time);
+      const deaths = run.log.filter((e) => e.type === 'death');
+      expect(deaths).toHaveLength(run.deaths);
+      for (const d of deaths) {
+        expect(d.room).toBeGreaterThanOrEqual(0);
+        expect(d.cause).toBeTruthy();
+      }
+      expect(run.log.some((e) => e.type === 'win')).toBe(true);
+      // Same seed, same run.
+      if (hero === 'charline') expect(bot(loadStage(0, hero), o).log).toEqual(run.log);
+    }
+  });
+});

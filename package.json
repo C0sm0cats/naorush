@@ -13,6 +13,7 @@
     "format": "prettier --write .",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
+    "kit": "node scripts/kit.js",
     "check": "npm run lint && npm run typecheck && npm run test && npm run build",
     "smoke": "playwright test",
     "screenshots": "node scripts/screenshots.js",
