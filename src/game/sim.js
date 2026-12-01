@@ -63,9 +63,13 @@ const COYOTE = 0.1;
 const BUFFER = 0.13;
 /** Clipping a ledge by less than this with the feet steps onto it. */
 const LIP = 0.25;
-/** Turning around on the ground bites harder than speeding up. */
-const SKID = 1.6;
+/** Turning around on the ground bites harder than speeding up (full reverse in ≤ 0.20 s). */
+const SKID = 2.6;
 const HURT_FALL = 6.5;
+/** Seconds the hero stays down after a death: the fall onto the back reads, then straight back. */
+const DEATH_PAUSE = 0.85;
+/** Shortest hang before a held up or jump pulls the hero up (the grab still reads). */
+const HANG_MIN = 0.04;
 /** Apex hang: near the top of a held jump, gravity eases off for a beat of control. */
 const APEX_BAND = 1.6;
 const APEX_GRAVITY = 0.55;
@@ -417,7 +421,7 @@ export function step(s, input) {
   lookAround(hero, input);
 
   if (hero.state === 'dead') {
-    if (hero.stateTime > 1.3) respawn(s);
+    if (hero.stateTime > DEATH_PAUSE) respawn(s);
     stepThings(s);
     return;
   }
@@ -438,7 +442,7 @@ export function step(s, input) {
       hero.state = 'air';
       hero.fallFrom = hero.y;
       hero.x -= hero.facing * 0.08;
-    } else if ((hero.buffer > 0 || input.up) && hero.stateTime > 0.12) {
+    } else if ((hero.buffer > 0 || input.up) && hero.stateTime > HANG_MIN) {
       // A jump pressed just as the hands close is remembered: it climbs.
       hero.buffer = 0;
       hero.state = 'climb';

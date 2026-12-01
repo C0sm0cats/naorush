@@ -39,7 +39,7 @@ export const HERO_STATS = {
     /** How far above the feet the hands reach when grabbing. */
     reach: 2.4,
     /** Seconds to pull up onto a ledge. */
-    climb: 0.34,
+    climb: 0.28,
     hearts: 4,
     ammo: 6,
     shot: 13,
@@ -52,7 +52,7 @@ export const HERO_STATS = {
     jump: 11.0,
     airJumps: 1,
     reach: 2.1,
-    climb: 0.3,
+    climb: 0.24,
     hearts: 3,
     ammo: 5,
     shot: 15,
@@ -224,7 +224,7 @@ export function hurt(s, hero, cause, from) {
     hero.vy = 0;
     s.deaths++;
     s.gameOver = hero.hearts <= 0;
-    emit(s, 'death', hero.x + HERO.w / 2, hero.y + 0.8);
+    emit(s, 'death', hero.x + HERO.w / 2, hero.y + 0.8, cause);
     return;
   }
   hero.invuln = 1.4;

@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { LEVELS, ROOM_W } from '../src/data/levels/index.js';
+import { CAMPAIGN, LEVELS, ROOM_W } from '../src/data/levels/index.js';
 import { LCP7 } from '../src/data/levels/lcp7.js';
 import { HERO, TILE, createSim, setHardcore, step, tileAt } from '../src/game/sim.js';
 import { solve } from '../src/game/solver.js';
@@ -191,6 +192,78 @@ describe.each(LEVELS)('$name', (level) => {
         step(sim, { left: false, right: true, up: false, down: false, jump: false, fire: false });
       expect(sim.hero.state, hero).not.toBe('dead');
       expect(sim.hero.hearts, hero).toBe(hearts);
+    }
+  });
+});
+
+/** Things that hurt or trip (DF-1's census): a run of slabs or cables counts once. */
+const DANGERS = new Set([
+  'loose',
+  'panel',
+  'bottle',
+  'chair',
+  'drawer',
+  'sprinkler',
+  'printer',
+  'beamer',
+  'colleague',
+  'intern',
+  'vacuum',
+  'visio',
+  'puddle',
+]);
+
+/**
+ * Dangers per room up to half a room before a boss arena (the void of an open stage
+ * is not counted).
+ * @param {import('../src/data/levels/index.js').Level} level
+ */
+function dangersPerRoom(level) {
+  const s = createSim(level, 'kevin');
+  const end = level.boss ? level.boss.arena[0] - ROOM_W / 2 : s.w;
+  let n = 0;
+  for (const t of s.things)
+    if (
+      DANGERS.has(t.kind) &&
+      t.x < end &&
+      !(
+        t.kind === 'loose' &&
+        s.things.some((u) => u.kind === 'loose' && u.y0 === t.y0 && u.x === t.x - 1)
+      )
+    )
+      n++;
+  for (let r = 0; r < s.h; r++)
+    for (let c = 1; c < Math.min(s.w, end); c++)
+      if (tileAt(s, c, r) === TILE.HAZARD && tileAt(s, c - 1, r) !== TILE.HAZARD) n++;
+  return n / Math.ceil(end / ROOM_W);
+}
+
+describe('the story’s difficulty curve', () => {
+  it('keeps the rooftop, its finale, as trapped as the COPIL and within 10 % of T&S', () => {
+    const story = LEVELS.slice(0, CAMPAIGN);
+    const density = Object.fromEntries(story.map((l) => [l.id, dangersPerRoom(l)]));
+    const finale = story[story.length - 1];
+    expect(finale.id).toBe('rooftop');
+    expect(density.rooftop).toBeGreaterThanOrEqual(density.copil - 1e-9);
+    expect(density.rooftop).toBeGreaterThanOrEqual(density.ts * 0.9);
+  });
+});
+
+describe('docs/ROOMS.md', () => {
+  it('documents every room of every stage', () => {
+    const doc = readFileSync(new URL('../docs/ROOMS.md', import.meta.url), 'utf8');
+    for (const level of LEVELS) {
+      // A section per stage, a table row per room, in the order of the map.
+      const start = doc.indexOf(`(\`${level.id}\`)`);
+      expect(start, level.id).toBeGreaterThan(0);
+      const next = doc.indexOf('\n## ', start);
+      const section = doc.slice(start, next < 0 ? undefined : next);
+      level.rooms.forEach((name, i) => {
+        const cell = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        expect(section, `${level.id} room ${i}`).toMatch(
+          new RegExp(`\\|\\s*${i}\\s*\\|\\s*${cell}\\s*\\|`),
+        );
+      });
     }
   });
 });

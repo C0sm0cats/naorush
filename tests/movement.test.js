@@ -166,9 +166,9 @@ describe('climbing', () => {
     return s;
   }
 
-  it('pulls up in the hero’s own time (Kévin 0.34 s, Charline 0.30 s)', () => {
-    expect(HERO_STATS.kevin.climb).toBe(0.34);
-    expect(HERO_STATS.charline.climb).toBe(0.3);
+  it('pulls up in the hero’s own time (Kévin 0.28 s, Charline 0.24 s)', () => {
+    expect(HERO_STATS.kevin.climb).toBe(0.28);
+    expect(HERO_STATS.charline.climb).toBe(0.24);
     for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
       const s = hanging(hero);
       run(s, input({ up: true }), 1);
@@ -326,6 +326,15 @@ describe('live cables', () => {
     const r = runUntil(s, input({ right: true }), (x) => x.hero.state === 'dead', 120);
     expect(r.ok).toBe(true);
     expect(has(r.events, 'zap')).toBe(true);
+  });
+});
+
+describe('deaths', () => {
+  it('tell what killed the hero', () => {
+    const s = sim(room(20, [['^', 8, 3]]), 'charline');
+    s.hero.x = 7.8;
+    const death = run(s, IDLE, 5).find((e) => e.type === 'death');
+    expect(death?.cause).toBe('cables');
   });
 });
 
