@@ -2,11 +2,15 @@
 //   node scripts/kit.js rooms  --stage=4
 //   node scripts/kit.js deaths --stage=4 --hero=charline --runs=20 [--room=3] [--seed=1]
 //                              [--reaction=0.12] [--jitter=2] [--nodes=200000] [--json]
+//                              [--max-time=600] [--budget=150000] [--retries=8] [--max-wall=1200]
 //   node scripts/kit.js solve  --stage=0 --hero=kevin [--room=3] [--nodes=200000]
 //   node scripts/kit.js boss   --stage=2 --phase=2 [--hero=k]
 //   node scripts/kit.js link   --stage=4 --room=3 --hero=c [--boss=2] [--freeze] [--base=URL]
 // Stages by index or id, heroes by name or letter (k, c), rooms counted from 0.
-// `deaths` plays an imperfect bot (tests/kit/bot.js) and prints its deaths by room.
+// `deaths` plays an imperfect bot (tests/kit/bot.js) and prints its deaths by room. Every run
+// is bounded: `--max-time` seconds of game time, `--budget` search nodes, `--retries` failures
+// at one spot (then it ends as a `loop`); `--max-wall` real seconds bound the whole command
+// (runs not started by then are left out, and a run caught by it ends as `time`).
 import { devLink } from '../src/app/devlinks.js';
 import { solve } from '../src/game/solver.js';
 import { bot } from '../tests/kit/bot.js';
@@ -80,28 +84,39 @@ const commands = {
     const { index, level } = stageOf(opt('stage') ?? '0');
     const runs = num('runs', 10);
     const seed = num('seed', 1);
+    const deadline = performance.now() + num('max-wall', 1200) * 1000;
+    const nodes = num('nodes', level.boss ? 500000 : 200000);
     /** @type {Record<string, unknown>} */
     const report = { stage: index, id: level.id, runs, seed, heroes: {} };
     for (const hero of heroes(opt('hero'))) {
       const t0 = performance.now();
-      const plan = solve(start(hero), { maxNodes: num('nodes', level.boss ? 500000 : 200000) });
+      const plan = solve(start(hero), { maxNodes: nodes });
       if (!plan.won) {
         out(`${hero}: the solver finds no way through (raise --nodes)`);
         continue;
       }
       /** @type {import('../tests/kit/index.js').LogEntry[]} */
       const all = [];
+      /** @type {Record<string, number>} */
+      const outcomes = {};
+      let played = 0;
       let won = 0;
       let time = 0;
-      for (let k = 0; k < runs; k++) {
+      for (let k = 0; k < runs && performance.now() < deadline; k++) {
         const r = bot(start(hero), {
           seed: seed + k,
           reaction: num('reaction', 0.12),
           jitter: num('jitter', 2),
-          maxNodes: num('nodes', level.boss ? 500000 : 200000),
+          maxNodes: nodes,
+          maxTime: num('max-time', 600),
+          searchBudget: num('budget', 150000),
+          maxRetries: num('retries', 8),
+          deadline,
           plan: plan.inputs,
         });
+        played++;
         all.push(...r.log);
+        outcomes[r.status] = (outcomes[r.status] ?? 0) + 1;
         if (r.won) {
           won++;
           time += r.time;
@@ -110,6 +125,7 @@ const commands = {
       const byRoom = deathsByRoom(all);
       const total = [...byRoom.values()].reduce((n, r) => n + r.deaths, 0);
       const mean = total / level.rooms.length;
+      const per = Math.max(1, played);
       /** @type {Array<Record<string, unknown>>} */
       const rows = level.rooms.map((name, room) => {
         const r = byRoom.get(room) ?? { deaths: 0, causes: {} };
@@ -117,26 +133,38 @@ const commands = {
           room,
           name,
           deaths: r.deaths,
-          perRun: Math.round((r.deaths / runs) * 100) / 100,
+          perRun: Math.round((r.deaths / per) * 100) / 100,
           vsMean: mean ? Math.round((r.deaths / mean) * 10) / 10 : 0,
           causes: r.causes,
         };
       });
-      const stuck = all.filter((e) => e.type === 'stuck').map((e) => e.room);
+      // Where the runs that did not finish ended, by how they ended.
+      const ended = all
+        .filter((e) => e.type === 'loop' || e.type === 'stuck' || e.type === 'time')
+        .map((e) => `${e.type} ${e.room}`);
       /** @type {Record<string, unknown>} */ (report.heroes)[hero] = {
+        played,
         won,
+        outcomes,
         meanTime: won ? Math.round((time / won) * 10) / 10 : null,
         deaths: total,
-        stuck,
+        deathsPerRun: Math.round((total / per) * 100) / 100,
+        ended,
         rooms: rows,
       };
       if (opt('json')) continue;
       out(
-        `\n${level.id} · ${hero} · ${runs} runs (seeds ${seed}..${seed + runs - 1}) · ` +
-          `${won}/${runs} finished${won ? `, ${(time / won).toFixed(1)} s on average` : ''} · ` +
-          `${total} deaths · ${Math.round(performance.now() - t0)} ms`,
+        `\n${level.id} · ${hero} · ${played} runs (seeds ${seed}..${seed + played - 1}) · ` +
+          `${won}/${played} finished${won ? `, ${(time / won).toFixed(1)} s on average` : ''} · ` +
+          `${total} deaths (${(total / per).toFixed(2)}/run) · ${Math.round(performance.now() - t0)} ms`,
       );
-      if (stuck.length) out(`stuck in rooms: ${stuck.join(', ')}`);
+      if (played < runs) out(`--max-wall reached: ${runs - played} runs left out`);
+      out(
+        `outcomes: ${Object.entries(outcomes)
+          .map(([k, n]) => `${k} ${n}`)
+          .join(', ')}`,
+      );
+      if (ended.length) out(`ended in rooms: ${ended.join(', ')}`);
       out(`${pad('room', 5)}${pad('deaths', 8)}${pad('/run', 6)}${pad('×mean', 7)}causes · name`);
       for (const r of rows)
         out(

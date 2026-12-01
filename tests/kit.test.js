@@ -185,4 +185,46 @@ describe('targeting kit (IN-0)', () => {
       if (hero === 'charline') expect(bot(loadStage(0, hero), o).log).toEqual(run.log);
     }
   });
+
+  it('the bot finishes or reports a loop within 120 s (Intercontrat, Kévin, seed 1)', () => {
+    // QA-2: by the lifts over the cables of room 4, the bot used to patch its old plan
+    // onto lifts out of phase and die there for ever (seed 3 here: 51 deaths at x ≈ 86 in
+    // 120 s, still going). The stretch from room 3 to room 5 keeps the searches short.
+    const stage = stageOf('intercontrat').index;
+    const gx = 5 * ROOM_W;
+    const goal = {
+      x: gx,
+      y: 3,
+      done: (/** @type {import('../src/game/sim.js').Sim} */ t) =>
+        t.hero.x >= gx && t.hero.state === 'ground',
+    };
+    for (const seed of [1, 3]) {
+      const s = loadStage(stage, 'kevin');
+      placeAt(s, 3);
+      const t0 = s.time;
+      const o = { seed, goal, maxTime: 120, maxNodes: 20000, searchBudget: 25000, maxRetries: 6 };
+      const run = bot(s, o);
+      expect(['won', 'loop'], `seed ${seed}: ${run.status}`).toContain(run.status);
+      expect(run.won).toBe(run.status === 'won');
+      expect(run.time - t0).toBeLessThanOrEqual(120);
+      expect(run.explored).toBeLessThanOrEqual(25000);
+      // However it ended, it never died more than its retries allow at one spot.
+      /** @type {Record<string, number>} */
+      const spots = {};
+      for (const d of run.log.filter((e) => e.type === 'death')) {
+        const k = `${Math.round(d.x)},${Math.round(d.y)}`;
+        spots[k] = (spots[k] ?? 0) + 1;
+      }
+      expect(Math.max(0, ...Object.values(spots)), `seed ${seed}`).toBeLessThanOrEqual(7);
+      if (!run.won) expect(run.log.at(-1)?.type).toBe('loop');
+    }
+    // Game time runs out as its own status, apart from a loop or a dead end.
+    const short = bot(loadStage(stage, 'kevin'), { goal, maxTime: 2, plan: [] });
+    expect(short.status).toBe('stuck');
+    const s = loadStage(stage, 'kevin');
+    placeAt(s, 3);
+    const late = bot(s, { seed: 1, goal, maxTime: 1, maxNodes: 20000 });
+    expect(late).toMatchObject({ won: false, status: 'time' });
+    expect(late.log.at(-1)?.type).toBe('time');
+  });
 });

@@ -9,6 +9,13 @@ import { IDLE, journal, roomOf } from './index.js';
  * dies, it finds its way back to a point further along with a short search, and
  * replans the whole rest of the stage only when that fails.
  *
+ * It stays imperfect (it still dies) but gets out of a bad plan (QA-2): a point of the
+ * path counts as reached only with the same lift under the feet, the nearby lifts in
+ * the same phase and the same crates and switches; past two failures at the same spot
+ * (deaths, or drifting off there) it searches a new way past that spot from where it
+ * stands, else a whole new plan; past `maxRetries` it gives up with the status `loop`. Game time (`maxTime`) and the
+ * total search (`searchBudget`) are bounded, so no run goes on for ever.
+ *
  * @typedef {import('../../src/game/sim.js').Sim} Sim
  * @typedef {import('../../src/game/sim.js').Input} Input
  * @typedef {import('./index.js').LogEntry} LogEntry
@@ -17,19 +24,35 @@ import { IDLE, journal, roomOf } from './index.js';
  * @property {number} [seed] Random seed (default 1).
  * @property {number} [reaction] Each jump or throw is pressed late by up to this (s, default 0.12).
  * @property {number} [jitter] Every held input lasts up to this many frames more or less (default 2).
- * @property {number} [maxTime] Gives up after this much game time (s, default 900).
+ * @property {number} [maxTime] Gives up after this much game time (s, default 900): status `time`.
  * @property {number} [maxNodes] Search budget of a full plan (default 200 000; 500 000 is
  *   what `tests/level.test.js` gives boss stages).
  * @property {number} [repairNodes] Search budget to get back on the path (default 12 000).
- * @property {number} [maxReplans] Full searches allowed after the first (default 6).
+ * @property {number} [maxReplans] Full searches allowed after the first (default 12).
+ * @property {number} [maxRetries] Failures at one spot (since the last checkpoint) before
+ *   the run ends as a `loop` (default 8).
+ * @property {number} [searchBudget] Nodes all the searches of a run may explore together,
+ *   the first plan included (default 4 × `maxNodes`); past it, a failure ends the run.
+ * @property {number} [deadline] A safety net in real time (a `performance.now()` value):
+ *   no search starts past it and the run stops with the status `time`. It makes a run
+ *   depend on the machine; the budgets above are what keep runs reproducible.
  * @property {Input[]} [plan] A known winning input list from this start (skips the first search).
+ * @property {{x: number, y: number, done: (s: Sim) => boolean}} [goal] A stretch of the
+ *   stage instead of all of it: the run is won once `done` (the solver's `goal`, for
+ *   every full plan; a `plan` given has to reach it).
+ *
+ * @typedef {'won' | 'loop' | 'stuck' | 'time'} BotStatus `won` (the exit, or the `goal`); `loop`: it kept failing
+ *   at the same spot; `stuck`: no way back to a path within the budgets; `time`: `maxTime` (or the `deadline`).
  *
  * @typedef {Object} BotRun
- * @property {boolean} won
+ * @property {boolean} won The exit (or the `goal`) reached.
+ * @property {BotStatus} status
  * @property {number} time Game time at the end (s).
  * @property {number} deaths
  * @property {number} repairs Times it found its way back to the path.
- * @property {number} replans Full searches (the first one included).
+ * @property {number} replans New plans: full searches (the first one included) and new ways
+ *   past a spot where it kept failing.
+ * @property {number} explored Nodes explored by all its searches.
  * @property {LogEntry[]} log
  */
 
@@ -67,8 +90,58 @@ export function runsOf(inputs) {
   return out;
 }
 
-/** What has to match for two moments to be on the same stretch of the path. @param {Sim} s */
-const progress = (s) => `${+s.doorOpen}${+s.hasKey}${+s.bossActive}${+s.bossDone}`;
+/** Things whose state the path depends on: broken crates, flipped switches. */
+const STATEFUL = new Set(['crate', 'switch']);
+
+/**
+ * What has to match for two moments to be on the same stretch of the path: the stage's
+ * locks, the crates and switches, and the lift the hero rides (by index, -1 for none).
+ * @param {Sim} s
+ */
+export const progress = (s) =>
+  `${+s.doorOpen}${+s.hasKey}${+s.bossActive}${+s.bossDone}` +
+  s.things
+    .filter((t) => STATEFUL.has(t.kind))
+    .map((t) => (t.alive ? t.state[0] : 'x'))
+    .join('') +
+  `/${s.onLift ? s.things.indexOf(s.onLift) : -1}`;
+
+/** Lifts within this many tiles of the hero have to be in phase. */
+const LIFT_NEAR = 7;
+
+/**
+ * Heights and directions of the lifts near the hero (`[]` without any).
+ * @param {Sim} s
+ * @returns {Array<{i: number, y: number, up: boolean}>}
+ */
+const liftsNear = (s) =>
+  s.things.flatMap((t, i) =>
+    t.kind === 'lift' && Math.abs(t.x - s.hero.x) < LIFT_NEAR
+      ? [{ i, y: t.y, up: (t.dy ?? 0) >= 0 }]
+      : [],
+  );
+
+/**
+ * Whether the lifts near a point of the path stand where they stood then, within `tol`.
+ * @param {Sim} s @param {ReturnType<typeof liftsNear>} want @param {number} tol
+ */
+const inPhase = (s, want, tol) =>
+  want.every((l) => {
+    const t = s.things[l.i];
+    return Math.abs(t.y - l.y) < tol && (t.dy ?? 0) >= 0 === l.up;
+  });
+
+/**
+ * A point of the path: where the hero stands, how, and what has to match there.
+ * @param {Sim} s
+ */
+const pointOf = (s) => ({
+  x: s.hero.x,
+  y: s.hero.y,
+  state: s.hero.state,
+  progress: progress(s),
+  lifts: liftsNear(s),
+});
 
 /**
  * Where the plan stands after each run.
@@ -78,7 +151,7 @@ function waypoints(start, runs) {
   const s = structuredClone(start);
   return runs.map((r) => {
     for (let k = 0; k < r.n; k++) step(s, r.input);
-    return { x: s.hero.x, y: s.hero.y, state: s.hero.state, progress: progress(s) };
+    return pointOf(s);
   });
 }
 
@@ -95,23 +168,45 @@ export function bot(s, o = {}) {
   const maxTime = s.time + (o.maxTime ?? 900);
   const maxNodes = o.maxNodes ?? 200000;
   const repairNodes = o.repairNodes ?? 12000;
+  const maxReplans = o.maxReplans ?? 12;
+  const maxRetries = o.maxRetries ?? 8;
+  const searchBudget = o.searchBudget ?? 4 * maxNodes;
+  const deadline = o.deadline ?? Infinity;
+  /** Out of game time, or past the safety net in real time. */
+  const late = () => s.time >= maxTime || performance.now() > deadline;
   const log = journal();
   let repairs = 0;
   let replans = 0;
+  let explored = 0;
+  /** @type {BotStatus | null} */
+  let status = null;
+  const goal = o.goal;
+  let reached = false;
+  /** Won the stage, or reached the stretch's end. */
+  const won = () => s.won || reached;
   /** @param {number} n */
   const play = (n, /** @type {Input} */ input) => {
-    for (let k = 0; k < n && !s.won && s.hero.state !== 'dead'; k++) {
+    for (let k = 0; k < n && !won() && s.hero.state !== 'dead' && s.time < maxTime; k++) {
       step(s, input);
       log.note(s);
+      if (goal?.done(s)) reached = true;
     }
   };
+  /** A search within what is left of the run's budget. @param {Parameters<typeof solve>[1]} so */
+  const search = (so = {}) => {
+    const left = searchBudget - explored;
+    if (left <= 0 || late()) return null;
+    const found = solve(s, { ...so, maxNodes: Math.min(so.maxNodes ?? maxNodes, left) });
+    explored += found.explored;
+    return found;
+  };
 
-  /** A full plan from here; false when there is none within the budget. */
+  /** A full plan from here; false when there is none within the budgets. */
   const replan = () => {
-    if (replans > (o.maxReplans ?? 6)) return false;
+    if (replans > maxReplans) return false;
     replans++;
-    const found = solve(s, { maxNodes });
-    if (!found.won) return false;
+    const found = search({ maxNodes, goal });
+    if (!found?.won) return false;
     adopt(found.inputs);
     return true;
   };
@@ -127,6 +222,36 @@ export function bot(s, o = {}) {
     next = 0;
   };
 
+  // Deaths by spot since the last checkpoint (or the last step forward in the stage), and
+  // drifts off the path by spot since the last death: after a respawn, the way back from
+  // the badge passes the same spots again without that being a loop.
+  /** @type {Map<string, number>} */
+  const deathsAt = new Map();
+  /** @type {Map<string, number>} */
+  const driftsAt = new Map();
+  let since = '';
+  /** Where the last failure happened (where a `loop` is reported). */
+  let lastFail = { x: s.hero.x, y: s.hero.y };
+  /**
+   * Counts one more failure at `at`: a death, or a drift off the path.
+   * @param {{x: number, y: number}} at @param {boolean} death
+   */
+  const failAt = (at, death) => {
+    const now = `${s.checkpoint.x},${s.checkpoint.y}/${s.doorOpen}${s.hasKey}${s.bossDone}`;
+    if (now !== since) {
+      deathsAt.clear();
+      driftsAt.clear();
+      since = now;
+    }
+    if (death) driftsAt.clear();
+    lastFail = { x: at.x, y: at.y };
+    const map = death ? deathsAt : driftsAt;
+    const k = `${Math.round(at.x)},${Math.round(at.y)}`;
+    const n = (map.get(k) ?? 0) + 1;
+    map.set(k, n);
+    return n;
+  };
+
   /** Index of the waypoint nearest to the hero on the same stretch, or -1. */
   const nearest = () => {
     const h = s.hero;
@@ -139,6 +264,28 @@ export function bot(s, o = {}) {
       if (d < dist) [dist, best] = [d, i];
     }
     return best;
+  };
+  /**
+   * A short search to the plan's point `j`, with the lifts there in the same phase
+   * (reaching the spot with a lift out of phase is reaching it too early or too late:
+   * the rest of the plan would fall off, the loop of QA-2).
+   * @param {number} j @param {number} nodes
+   */
+  const toPoint = (j, nodes) => {
+    const w = points[j];
+    return search({
+      maxNodes: nodes,
+      goal: {
+        x: w.x,
+        y: w.y,
+        done: (t) =>
+          Math.abs(t.hero.x - w.x) < 0.5 &&
+          Math.abs(t.hero.y - w.y) < 0.5 &&
+          t.hero.state === w.state &&
+          progress(t) === w.progress &&
+          inPhase(t, w.lifts, 0.5),
+      },
+    });
   };
   /** Back onto the path a few runs further on, with a short search. */
   const repair = () => {
@@ -153,19 +300,11 @@ export function bot(s, o = {}) {
       while (j < points.length - 1 && points[j].state !== 'ground') j++;
       if (j <= tried) continue;
       tried = j;
-      const w = points[j];
-      const found = solve(s, {
-        maxNodes: repairNodes,
-        goal: {
-          x: w.x,
-          y: w.y,
-          done: (t) =>
-            Math.abs(t.hero.x - w.x) < 0.5 &&
-            Math.abs(t.hero.y - w.y) < 0.5 &&
-            t.hero.state === w.state &&
-            progress(t) === w.progress,
-        },
-      });
+      const timed = points[j].lifts.length > 0;
+      const found = toPoint(j, timed ? Math.ceil(repairNodes / 4) : repairNodes);
+      if (!found) return false;
+      // A timed point out of reach: a whole new plan is cheaper than the points beyond.
+      if (!found.won && timed) return false;
       if (!found.won) continue;
       repairs++;
       for (const r of runsOf(found.inputs)) play(r.n, r.input);
@@ -177,35 +316,80 @@ export function bot(s, o = {}) {
   };
 
   /**
-   * Off the path: let the hero land first (a search from mid-air is often a fall that
-   * is already lost), then get back on it; false when nothing works.
+   * A new way past the spot where it keeps failing: a fresh search from here to the
+   * first point of the plan a few tiles beyond it, then the rest of the plan. The bot
+   * follows it like any plan, imprecisely: it can still fail there.
+   * @param {{x: number, y: number}} at
    */
-  const recover = () => {
+  const bypass = (at) => {
+    if (s.bossActive && !s.bossDone) return false;
+    const p = progress(s);
+    const from = Math.max(0, nearest());
+    let near = -1;
+    let dist = Infinity;
+    for (let i = from; i < points.length; i++) {
+      if (points[i].progress !== p) continue;
+      const d = Math.abs(points[i].x - at.x) + Math.abs(points[i].y - at.y);
+      if (d < dist) [dist, near] = [d, i];
+    }
+    if (near < 0) return false;
+    let j = near + 1;
+    while (
+      j < points.length &&
+      (points[j].state !== 'ground' ||
+        Math.abs(points[j].x - at.x) + Math.abs(points[j].y - at.y) < 3)
+    )
+      j++;
+    if (j >= points.length) return false;
+    const found = toPoint(j, repairNodes * 2);
+    if (!found?.won) return false;
+    replans++;
+    const rest = runs.slice(j + 1).flatMap((r) => Array.from({ length: r.n }, () => r.input));
+    adopt([...found.inputs, ...rest]);
+    return true;
+  };
+
+  /**
+   * Off the path: let the hero land first (a search from mid-air is often a fall that
+   * is already lost), then get back on it; false when nothing works. Past two failures
+   * at the same spot, a new plan from here rather than the old one patched: past that
+   * spot, else for the whole rest of the stage.
+   * @param {number} failures Failures at this spot so far.
+   * @param {{x: number, y: number}} at That spot.
+   */
+  const recover = (failures, at) => {
     for (let k = 0; k < 120 && s.hero.state === 'air'; k++) {
       step(s, IDLE);
       log.note(s);
     }
+    if (failures > 2 && !won() && !isDead(s) && (bypass(at) || replan())) return true;
     for (let attempt = 0; attempt < 3; attempt++) {
-      if (s.won || s.hero.state === 'dead') return true;
+      if (won() || s.hero.state === 'dead' || s.time >= maxTime) return true;
       if (repair() || replan()) return true;
       // Nothing gets out unhurt from here (a spray about to land on the last heart):
       // wait a moment, take the hit, and look again.
       play(30, IDLE);
     }
-    return s.won || s.hero.state === 'dead';
+    return won() || s.hero.state === 'dead';
   };
 
   if (o.plan) adopt(o.plan);
   else replan();
 
-  while (runs.length && !s.won && s.time < maxTime) {
+  while (runs.length && !won() && !late()) {
     if (s.hero.state === 'dead') {
+      const at = { x: s.hero.x, y: s.hero.y };
+      const n = failAt(at, true);
       // Back at the badge, then back onto the path.
       while (s.hero.state === 'dead') {
         step(s, IDLE);
         log.note(s);
       }
-      if (!recover()) break;
+      if (n > maxRetries) {
+        status = 'loop';
+        break;
+      }
+      if (!recover(n, at)) break;
       continue;
     }
     if (next >= points.length) {
@@ -221,23 +405,44 @@ export function bot(s, o = {}) {
     if (press) n += Math.round(random() * reaction);
     play(Math.max(1, n), run.input);
     // (`play` moved the hero on: a fresh read, not the narrowed one from the loop's top.)
-    if (s.won || isDead(s)) continue;
+    if (won() || isDead(s) || s.time >= maxTime) continue;
     const w = points[next];
     next++;
     const off =
       Math.abs(w.x - s.hero.x) > 0.75 ||
       Math.abs(w.y - s.hero.y) > 0.75 ||
       w.state !== s.hero.state ||
-      w.progress !== progress(s);
-    if (off && !recover()) break;
+      w.progress !== progress(s) ||
+      !inPhase(s, w.lifts, 0.75);
+    if (!off) continue;
+    const at = { x: s.hero.x, y: s.hero.y };
+    const failures = failAt(at, false);
+    if (failures > maxRetries) {
+      status = 'loop';
+      break;
+    }
+    if (!recover(failures, at)) break;
   }
-  if (!s.won)
-    log.entries.push({
-      type: 'stuck',
-      t: s.time,
-      room: roomOf(s.hero.x),
-      x: s.hero.x,
-      y: s.hero.y,
-    });
-  return { won: s.won, time: s.time, deaths: s.deaths, repairs, replans, log: log.entries };
+  status ??= won()
+    ? 'won'
+    : late()
+      ? 'time'
+      : Math.max(0, ...deathsAt.values(), ...driftsAt.values()) > 2
+        ? 'loop'
+        : 'stuck';
+  if (!won()) {
+    // A loop is reported where it kept failing, the rest where the hero stands.
+    const at = status === 'loop' ? lastFail : s.hero;
+    log.entries.push({ type: status, t: s.time, room: roomOf(at.x), x: at.x, y: at.y });
+  }
+  return {
+    won: won(),
+    status,
+    time: s.time,
+    deaths: s.deaths,
+    repairs,
+    replans,
+    explored,
+    log: log.entries,
+  };
 }
