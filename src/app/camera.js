@@ -39,6 +39,16 @@ const PEEK_DOWN = 4.5;
  * its half-height (near the bottom of the screen, so little shows under the building).
  */
 const FEET_LOW = 0.85;
+/**
+ * On a low landscape screen (a phone on its side) the HUD covers the top of the view
+ * ({@link Camera#hud}): the follow camera pulls back so the view under the HUD shows
+ * what the whole screen showed, plus HUD_SPARE tiles, so a hazard on a ledge high
+ * above the hero (the roof's wheeled chair, 1.15 tiles tall, on the bridge at y 8)
+ * stays in view below the pills (AV-6).
+ */
+const HUD_SPARE = 0.6;
+/** Most of the screen height the HUD band may take (a guard against bad measures). */
+const HUD_MAX = 0.25;
 
 /**
  * Visible height (tiles) for the follow camera. A phone held upright gets its own
@@ -96,17 +106,19 @@ function ceilingCap(dist, low, bounds) {
  * @param {{x: number, y: number, facing: number, low?: number}} focus
  * @param {{w: number, h: number, sky?: number}} bounds
  * @param {number} [look] Extra vertical offset (tiles): negative looks down (falls).
+ * @param {number} [hud] Tiles at the top of the view hidden under the HUD: the top of
+ *   the screen may rise that much higher (under the HUD), up to the ceiling slab's top.
  * @returns {[number, number]}
  */
-export function cameraTarget(aspect, visH, focus, bounds, look = 0) {
+export function cameraTarget(aspect, visH, focus, bounds, look = 0, hud = 0) {
   const visW = visH * aspect;
   const lead = focus.facing * (aspect < 1 ? Math.min(1.5, visW * 0.3) : Math.min(2.5, visW * 0.12));
   const x0 = visW / 2 - 0.5,
     x1 = bounds.w - visW / 2 + 0.5;
   const tx = x0 > x1 ? bounds.w / 2 : Math.max(x0, Math.min(x1, focus.x + lead));
-  const cap = ceilingCap(visH / 2 / TAN, focus.low ?? 0, bounds);
+  const cap = ceilingCap(visH / 2 / TAN, focus.low ?? 0, bounds) + Math.min(hud, CEILING_SHOW);
   const y0 = visH / 2 + 0.6,
-    y1 = Math.min(cap, bounds.h - visH / 2 + 0.3 + (bounds.sky ?? 0));
+    y1 = Math.min(cap, bounds.h - visH / 2 + 0.3 + (bounds.sky ?? 0) + hud);
   const ty =
     y0 > y1
       ? cap < Infinity
@@ -147,6 +159,11 @@ export class Camera {
     this.view = new Float32Array(16);
     this.target = [0, 0, 0];
     this.out = { viewProj: new Float32Array(16), eye: [0, 0, 0], focus: [0, 0] };
+    /**
+     * Share of the screen height covered by the HUD at the top (0–1), set by the game
+     * on a low landscape screen (0 elsewhere): the follow camera frames under it (AV-6).
+     */
+    this.hud = 0;
   }
 
   /** @param {number} x @param {number} y */
@@ -174,7 +191,11 @@ export class Camera {
     const peek = follow ? Math.sign(focus.peek ?? 0) : 0;
     const levelH = bounds.h + (bounds.sky ?? 0);
     const baseH = viewHeight(aspect, levelH, focus);
-    const visH = peek ? Math.max(baseH, Math.min(baseH * PEEK_ZOOM, levelH + 1)) : baseH;
+    const fitH = peek ? Math.max(baseH, Math.min(baseH * PEEK_ZOOM, levelH + 1)) : baseH;
+    // Landscape follow only: the view grows by the HUD band (and a little spare) on top,
+    // the bottom edge staying where it was.
+    const band = follow && aspect >= 1 ? Math.min(HUD_MAX, Math.max(0, this.hud || 0)) : 0;
+    const visH = band > 0 ? (fitH + HUD_SPARE) / (1 - band) : fitH;
     const dist = visH / 2 / TAN;
     if (dt > 0) {
       const dy = focus.y - this.fy;
@@ -182,8 +203,9 @@ export class Camera {
       else this.vy += (dy / dt - this.vy) * (1 - Math.exp(-dt / 0.3));
       this.fy = follow ? focus.y : NaN;
     }
-    const look = fallLook(this.vy) + (peek > 0 ? PEEK_UP : peek < 0 ? -PEEK_DOWN : 0);
-    const [tx, ty] = cameraTarget(aspect, visH, focus, bounds, look);
+    const look =
+      fallLook(this.vy) + (peek > 0 ? PEEK_UP : peek < 0 ? -PEEK_DOWN : 0) + (visH - fitH) / 2;
+    const [tx, ty] = cameraTarget(aspect, visH, focus, bounds, look, visH * band);
     const k = 1 - Math.exp(-dt * 6);
     // On a long fall the camera also catches up faster, so the hero never sinks off the bottom.
     const ky = 1 - Math.exp(-dt * (6 + Math.min(4, Math.max(0, -this.vy - FALL_LOOK) * 0.5)));
@@ -195,7 +217,8 @@ export class Camera {
     this.dist += (dist - this.dist) * k;
     this.low += ((focus.low ?? 0) - this.low) * k;
     // While the framing eases (zooming out, rising from a low angle), keep the sky out.
-    this.y = Math.min(this.y, ceilingCap(this.dist, this.low, bounds));
+    const under = Math.min(2 * this.dist * TAN * band, CEILING_SHOW);
+    this.y = Math.min(this.y, ceilingCap(this.dist, this.low, bounds) + under);
     this.shake = Math.max(0, this.shake - dt * 2.5);
     const sx = (Math.random() - 0.5) * this.shake * 0.4;
     const sy = (Math.random() - 0.5) * this.shake * 0.4;

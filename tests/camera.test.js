@@ -9,6 +9,7 @@ import {
   topReach,
   viewHeight,
 } from '../src/app/camera.js';
+import { ROOFTOP } from '../src/data/levels/rooftop.js';
 
 const FOV = (30 * Math.PI) / 180;
 const LEVEL = { w: 100, h: 12 };
@@ -222,6 +223,72 @@ function ndcY(m, x, y) {
   return (m[1] * x + m[5] * y + m[13]) / (m[3] * x + m[7] * y + m[15]);
 }
 
+/** Screen height (NDC) of a world point at any depth. @param {Float32Array} m @param {number[]} p */
+function ndc3(m, [x, y, z]) {
+  return (m[1] * x + m[5] * y + m[9] * z + m[13]) / (m[3] * x + m[7] * y + m[11] * z + m[15]);
+}
+
+/**
+ * HUD band of a phone on its side (844×390, measured): 12 px inset (style.css `.hud`)
+ * plus a 44 px pill row, out of 390 px.
+ */
+const PHONE = 844 / 390;
+const PHONE_HUD = 56 / 390;
+/** Pixels from the top of a 390-px-high screen. @param {number} ndc */
+const px = (ndc) => ((1 - ndc) / 2) * 390;
+
+describe('a phone on its side frames under the HUD (AV-6)', () => {
+  // Rooftop, Toit végétalisé (?stage=4&room=5): the hero on the roof at x 105.5, the
+  // high bridge's walkway at y 8 (x 103–116) with a wheeled chair on it (x 115.5).
+  const roof = sim(ROOFTOP, 'kevin');
+  const BOUNDS = { w: roof.w, h: roof.h, sky: 4 };
+  /** main.js frames the hero 1.1 tiles higher on touch screens (touchLift). */
+  const focus = { x: 105.5 + HERO.w / 2, y: 3 - 1.1, facing: 1 };
+  /** @param {number} hud */
+  function roofView(hud) {
+    const cam = new Camera();
+    cam.hud = hud;
+    cam.snap(focus.x, focus.y);
+    let out = cam.update(1 / 60, PHONE, focus, BOUNDS);
+    for (let i = 0; i < 240; i++) out = cam.update(1 / 60, PHONE, focus, BOUNDS);
+    return { cam, m: out.viewProj };
+  }
+
+  it('shows the high bridge and its chair below the HUD band, the hero above the pads', () => {
+    expect(roof.things.some((t) => t.kind === 'chair' && t.x === 115.5 && t.y === 8)).toBe(true);
+    const { m } = roofView(PHONE_HUD);
+    const band = PHONE_HUD * 390;
+    // The walkway's top, front and back, and the top of the chair (1.15 tall, z -0.15).
+    for (const p of [
+      [110, 8, 1.4],
+      [110, 8, -1.4],
+      [115.5, 9.15, -0.15],
+    ])
+      expect(px(ndc3(m, p)), `${p}`).toBeGreaterThan(band);
+    // The chair is inside the screen sideways, the hero's feet above the touch pads (80 px).
+    const chairX =
+      (m[0] * 115.5 + m[4] * 8 + m[8] * -0.15 + m[12]) /
+      (m[3] * 115.5 + m[7] * 8 + m[11] * -0.15 + m[15]);
+    expect(Math.abs(chairX)).toBeLessThan(0.95);
+    expect(px(ndc3(m, [focus.x, 3, 0]))).toBeLessThan(390 - 80);
+  });
+
+  it('ignores the band upright and in boss shots, keeps the landscape framing without one', () => {
+    for (const [aspect, f] of /** @type {const} */ ([
+      [412 / 915, focus],
+      [PHONE, { ...focus, facing: 0, visH: 7.4 }],
+    ])) {
+      const a = settle(aspect, f, BOUNDS).cam;
+      const cam = new Camera();
+      cam.hud = PHONE_HUD;
+      cam.snap(f.x, f.y);
+      for (let i = 0; i < 241; i++) cam.update(1 / 60, aspect, f, BOUNDS);
+      expect([cam.x, cam.y, cam.dist]).toEqual([a.x, a.y, a.dist]);
+    }
+    expect(visible(roofView(0).cam)).toBeCloseTo(8.2, 3);
+  });
+});
+
 describe('falls into the void (JN-4)', () => {
   it('keeps a falling hero on screen until the death', () => {
     // An open-air stage (the void under the map) with a hole at columns 10–17, as on the roof.
@@ -231,6 +298,8 @@ describe('falls into the void (JN-4)', () => {
       for (const aspect of [16 / 9, 863 / 360, 412 / 915]) {
         const s = sim(def, hero);
         const cam = new Camera();
+        // A phone on its side frames under its HUD band (AV-6): the fall still shows.
+        if (aspect > 2) cam.hud = PHONE_HUD;
         cam.snap(s.hero.x, s.hero.y + 1);
         let dead = -1;
         let lowest = Infinity;

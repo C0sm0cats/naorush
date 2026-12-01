@@ -72,6 +72,14 @@ const renderer = (() => {
 const input = new Input();
 const hud = new Hud();
 const camera = new Camera();
+/** AV-6: on a low screen held sideways, the follow camera frames under the HUD band. */
+const hudBand = /** @type {HTMLElement} */ (document.querySelector('.hud'));
+const lowScreen = matchMedia('(max-height: 500px)');
+function measureHud() {
+  camera.hud = lowScreen.matches ? hudBand.getBoundingClientRect().bottom / innerHeight : 0;
+}
+new ResizeObserver(measureHud).observe(hudBand);
+addEventListener('resize', measureHud);
 /** Stereo position of a world x on screen (camera centre, visible half-width). @param {number} x */
 const panAt = (x) =>
   screenPan(x, camera.x, camera.dist * Math.tan(Math.PI / 12) * (renderer.width / renderer.height));
