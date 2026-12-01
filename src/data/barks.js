@@ -675,6 +675,20 @@ export const CAUSES = {
       'Le vide, très peu pour moi. On y retourne !',
     ],
   },
+  trapdoor: {
+    label: 'La trappe',
+    tip: 'Au craquement, saute !',
+    kevin: [
+      'Trappe cachée. Je l’ajoute au RAID et je l’enjambe.',
+      'Note au REX : quand le sol craque, on ne s’attarde pas.',
+      'Dalle piégée repérée. Au prochain passage, je saute.',
+    ],
+    charline: [
+      'Une trappe ! Bien cachée… mais je sais où elle est.',
+      'Ça a craqué sous mes pieds ! Cette fois, je saute.',
+      'Joli piège ! Au prochain passage, je file.',
+    ],
+  },
   panel: {
     label: 'Ça tombe',
     tip: 'Ça craque ? Passe vite.',

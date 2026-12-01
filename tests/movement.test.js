@@ -336,6 +336,50 @@ describe('deaths', () => {
     const death = run(s, IDLE, 5).find((e) => e.type === 'death');
     expect(death?.cause).toBe('cables');
   });
+
+  // An open-air stage (the void under the map): a hidden trapdoor at column 6 over a
+  // shaft, a plain hole at columns 12–13.
+  const shafts = room(
+    20,
+    [['S', 3, 3], ['L', 6, 2], ...fill(' ', 6, 6, 0, 1), ...fill(' ', 12, 13, 0, 2)],
+    { open: true },
+  );
+
+  it('names a trapdoor fall after the trapdoor (QA-5)', () => {
+    for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
+      const s = sim(shafts, hero);
+      Object.assign(s.hero, { x: 6.19, vx: 0 });
+      // Down held: the hero drops through without catching the edge of the hole.
+      const r = runUntil(s, input({ down: true }), (x) => x.hero.state === 'dead', 240);
+      expect(r.ok, hero).toBe(true);
+      expect(has(r.events, 'trapdoor')).toBe(true);
+      expect(r.events.find((e) => e.type === 'death')?.cause, hero).toBe('trapdoor');
+      // It sends the hero back to the badge like the void, with the trap re-armed.
+      const back = runUntil(s, IDLE, (x) => x.hero.state === 'ground', 120);
+      expect(has(back.events, 'respawn')).toBe(true);
+      expect(s.hero.x).toBeCloseTo(3.2, 1);
+      // Walking into the plain hole afterwards is the void again: the trapdoor is forgotten.
+      s.hero.x = 12.19;
+      const hole = runUntil(s, input({ down: true }), (x) => x.hero.state === 'dead', 240);
+      expect(hole.events.find((e) => e.type === 'death')?.cause, hero).toBe('void');
+    }
+  });
+
+  it('forgets the trapdoor once the hero stands again (a later fall is the void)', () => {
+    const s = sim(shafts, 'kevin');
+    // Running across: the slab gives way behind the hero, who is already on firm floor.
+    Object.assign(s.hero, { x: 5.2 });
+    /** @type {import('./mechanics-kit.js').SimEvent[]} */
+    const events = [];
+    for (let f = 0; f < 300 && s.hero.state !== 'dead'; f++) {
+      step(s, input(s.hero.state === 'air' ? { down: true } : { right: true }));
+      events.push(...s.events);
+    }
+    expect(has(events, 'trapdoor')).toBe(true);
+    const r = { ok: s.hero.state === 'dead', events };
+    expect(r.ok).toBe(true);
+    expect(r.events.find((e) => e.type === 'death')?.cause).toBe('void');
+  });
 });
 
 describe('ceilings', () => {

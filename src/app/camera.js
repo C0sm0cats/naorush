@@ -34,6 +34,11 @@ const FALL_LOOK = 12;
 const PEEK_ZOOM = 1.25;
 const PEEK_UP = 2.4;
 const PEEK_DOWN = 4.5;
+/**
+ * Lowest a followed hero's feet may sit under the centre of the view, as a share of
+ * its half-height (near the bottom of the screen, so little shows under the building).
+ */
+const FEET_LOW = 0.85;
 
 /**
  * Visible height (tiles) for the follow camera. A phone held upright gets its own
@@ -184,6 +189,9 @@ export class Camera {
     const ky = 1 - Math.exp(-dt * (6 + Math.min(4, Math.max(0, -this.vy - FALL_LOOK) * 0.5)));
     this.x += (tx - this.x) * k;
     this.y += (ty - this.y) * ky;
+    // The followed hero never sinks off the bottom: down a pit or into the void, the
+    // camera goes down with them, below the floor if it must, until the very end (JN-4).
+    if (follow && peek <= 0) this.y = Math.min(this.y, focus.y + FEET_LOW * this.dist * TAN);
     this.dist += (dist - this.dist) * k;
     this.low += ((focus.low ?? 0) - this.low) * k;
     // While the framing eases (zooming out, rising from a low angle), keep the sky out.

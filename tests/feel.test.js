@@ -251,6 +251,27 @@ describe('deaths', () => {
     }
   });
 
+  it('drops a jump pressed during the death (QA-4)', () => {
+    for (const hero of HEROES)
+      // Tapped late in the pause (0.72 – 0.84 s after the death), just before the badge.
+      for (let at = 0.72; at < 0.85; at += 0.04) {
+        const s = createSim(room(20, [['^', 8, 3]]), hero);
+        s.hero.x = 7.8;
+        expect(runUntil(s, IDLE, (x) => x.hero.state === 'dead', 30).ok).toBe(true);
+        run(s, IDLE, Math.round(at / DT) - 1);
+        expect(s.hero.state, `${hero} at ${at}`).toBe('dead');
+        const tap = run(s, input({ jump: true }), 1);
+        const back = runUntil(s, IDLE, (x) => x.hero.state !== 'dead', 30);
+        expect(has([...tap, ...back.events], 'respawn'), `${hero} at ${at}`).toBe(true);
+        // Back at the badge, the hero stays put: the jump was for the death, not for later.
+        const after = run(s, IDLE, 20);
+        expect(has(after, 'jump'), `${hero} at ${at.toFixed(2)} s`).toBe(false);
+        expect(s.hero.state).toBe('ground');
+        // A jump pressed once back works at once.
+        expect(has(run(s, input({ jump: true }), 1), 'jump')).toBe(true);
+      }
+  });
+
   /** Highest drop onto flat floor (in 0.25-tile steps) that costs no heart. @param {HeroId} hero */
   function safeFall(hero) {
     let best = 0;

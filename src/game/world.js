@@ -196,7 +196,7 @@ export const make = (kind, x, y, extra = {}) => ({
 });
 
 /** Causes that send you straight back to the last badge. */
-export const LETHAL = new Set(['cables', 'void']);
+export const LETHAL = new Set(['cables', 'void', 'trapdoor']);
 
 /**
  * @param {World & {deaths: number, gameOver: boolean, assist?: boolean}} s

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { HERO, step } from '../src/game/sim.js';
+import { IDLE, fill, input, room, sim } from './mechanics-kit.js';
 import {
   Camera,
   cameraTarget,
@@ -212,5 +214,53 @@ describe('low camera angle', () => {
     for (let i = 0; i < 240; i++)
       cam.update(1 / 60, 16 / 9, { x: 40, y: 3, facing: 0, visH: 6.4 }, LEVEL);
     expect(cam.out.eye[1]).toBeGreaterThan(cam.y);
+  });
+});
+
+/** Screen height (NDC, -1 bottom to 1 top) of a world point at z = 0. @param {Float32Array} m @param {number} x @param {number} y */
+function ndcY(m, x, y) {
+  return (m[1] * x + m[5] * y + m[13]) / (m[3] * x + m[7] * y + m[15]);
+}
+
+describe('falls into the void (JN-4)', () => {
+  it('keeps a falling hero on screen until the death', () => {
+    // An open-air stage (the void under the map) with a hole at columns 10–17, as on the roof.
+    const def = room(24, [['S', 4, 3], ...fill(' ', 10, 17, 0, 2)], { open: true });
+    const BOUNDS = { w: 24, h: 12, sky: 4 };
+    for (const hero of /** @type {const} */ (['kevin', 'charline']))
+      for (const aspect of [16 / 9, 863 / 360, 412 / 915]) {
+        const s = sim(def, hero);
+        const cam = new Camera();
+        cam.snap(s.hero.x, s.hero.y + 1);
+        let dead = -1;
+        let lowest = Infinity;
+        for (let f = 0; f < 400 && (dead < 0 || f < dead + 40); f++) {
+          const h0 = s.hero.state;
+          step(s, h0 === 'dead' ? IDLE : input(h0 === 'air' ? { down: true } : { right: true }));
+          const h = s.hero;
+          if (dead < 0 && h.state === 'dead') dead = f;
+          const x = h.x + HERO.w / 2;
+          const { viewProj } = cam.update(1 / 60, aspect, { x, y: h.y, facing: h.facing }, BOUNDS);
+          // Feet and head both in the frame, every step of the fall and of the pause.
+          const feet = ndcY(viewProj, x, h.y);
+          const head = ndcY(viewProj, x, h.y + HERO.h);
+          lowest = Math.min(lowest, feet);
+          expect(
+            feet,
+            `${hero} ${aspect.toFixed(2)} step ${f}, y ${h.y.toFixed(2)}`,
+          ).toBeGreaterThan(-0.95);
+          expect(head, `${hero} ${aspect.toFixed(2)} step ${f}`).toBeLessThan(0.95);
+        }
+        expect(dead, hero).toBeGreaterThan(0);
+        expect(s.hero.y).toBeLessThan(0);
+      }
+  });
+
+  it('frames a hero on the floor as before (the floor stays at the bottom)', () => {
+    for (const aspect of [16 / 9, 412 / 915]) {
+      const { cam } = settle(aspect, { x: 40, y: 3, facing: 1 });
+      const [, ty] = cameraTarget(aspect, visible(cam), { x: 40, y: 3, facing: 1 }, LEVEL);
+      expect(cam.y).toBeCloseTo(ty, 3);
+    }
   });
 });

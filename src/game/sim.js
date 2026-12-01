@@ -68,6 +68,8 @@ const SKID = 2.6;
 const HURT_FALL = 6.5;
 /** Seconds the hero stays down after a death: the fall onto the back reads, then straight back. */
 const DEATH_PAUSE = 0.85;
+/** After a trapdoor gives way, the hero still reads as standing for a frame or two. */
+const TRAP_GRACE = 0.1;
 /** Shortest hang before a held up or jump pulls the hero up (the grab still reads). */
 const HANG_MIN = 0.04;
 /** Apex hang: near the top of a held jump, gravity eases off for a beat of control. */
@@ -216,6 +218,11 @@ export function createSim(def, heroId) {
     bossDone: false,
     /** Lift the hero stands on, if any. */
     onLift: /** @type {Thing | null} */ (null),
+    /**
+     * When a hidden trapdoor gave way under the hero (-1: none since they last stood
+     * on something): a fall into the void after it is named after the trapdoor.
+     */
+    trapFall: -1,
     tiles,
     things,
     hero,
@@ -276,6 +283,9 @@ function respawn(s) {
     hearts: s.gameOver ? s.maxHearts : hero.hearts,
     invuln: 1.5,
     fallFrom: s.checkpoint.y,
+    // A jump pressed while down is not kept for the badge (QA-4).
+    buffer: 0,
+    coyote: 0,
     wet: false,
     slip: false,
     spring: false,
@@ -318,6 +328,7 @@ function respawn(s) {
   }
   s.gameOver = false;
   s.onLift = null;
+  s.trapFall = -1;
   // Never back without a single CR: a colleague in a call could block the way for good.
   s.ammo = Math.max(s.ammo, 1);
   // A lost boss fight starts over from the top.
@@ -650,7 +661,9 @@ export function step(s, input) {
   for (let c = Math.floor(hero.x); c <= Math.floor(hero.x + HERO.w); c++)
     for (let r = Math.floor(hero.y - 0.05); r <= Math.floor(hero.y + HERO.h - 0.05); r++)
       if (tileAt(s, c, r) === TILE.HAZARD) hurt(s, hero, 'cables');
-  if (hero.y < -2) hurt(s, hero, 'void');
+  // Back on something firm: a later fall is no longer the trapdoor's doing.
+  if (s.trapFall >= 0 && hero.state !== 'air' && s.time - s.trapFall > TRAP_GRACE) s.trapFall = -1;
+  if (hero.y < -2) hurt(s, hero, s.trapFall >= 0 ? 'trapdoor' : 'void');
   // Entering a boss arena closes the gate behind you.
   if (
     s.boss &&
@@ -664,6 +677,25 @@ export function step(s, input) {
   }
 
   stepThings(s);
+}
+
+/**
+ * Did a hidden trapdoor just give way under the hero (standing on it, or hanging from
+ * its edge)? Then {@link Sim.trapFall} remembers when.
+ * @param {Sim} s
+ */
+function trapUnder(s) {
+  const hero = s.hero;
+  if (hero.state === 'dead') return;
+  const hang = hero.state === 'hang' || hero.state === 'climb';
+  const feet = hang ? hero.ledge.y : hero.y;
+  for (const e of s.events) {
+    if (e.type !== 'trapdoor' || Math.abs(feet - e.y) > 0.3) continue;
+    const near = hang
+      ? Math.abs(hero.ledge.x - e.x) <= 0.55
+      : hero.x < e.x + 0.5 && hero.x + HERO.w > e.x - 0.5;
+    if (near) s.trapFall = s.time;
+  }
 }
 
 /** Pickups, switches and the dispatch to traps, enemies and bosses. @param {Sim} s */
@@ -837,6 +869,7 @@ function stepThings(s) {
   }
   if (s.things.some((t) => !t.alive && TRANSIENT.has(t.kind)))
     s.things = s.things.filter((t) => t.alive || !TRANSIENT.has(t.kind));
+  trapUnder(s);
 }
 
 /** Short-lived things removed from the list once spent. */
