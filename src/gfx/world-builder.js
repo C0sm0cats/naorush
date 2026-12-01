@@ -413,7 +413,7 @@ export function buildOffice(sim, decor, map = [], theme = 'office', moodName) {
   const plan = floorPlan(sim, map, decor, onPanel, lights);
   const jokes = planJokes(plan, mood, panels, onPanel);
   const doors = planDoors(plan, theme, panels);
-  // Car park: the ramp up to the street near the entrance, glowing with dawn light.
+  // Car park: the ramp up to the street near the entrance, daylight at its top.
   let dawnAt = -1;
   for (let c = 1; park && dawnAt < 0 && c + 5 < sim.w; c++) {
     let ok = true;
@@ -421,7 +421,7 @@ export function buildOffice(sim, decor, map = [], theme = 'office', moodName) {
     if (ok) dawnAt = c * V;
   }
   if (dawnAt >= 0)
-    lights.push({ pos: [dawnAt / V + 2.5, 6, -2], radius: 6.5, color: [0.75, 0.5, 0.36] });
+    lights.push({ pos: [dawnAt / V + 4, 7, -2], radius: 6.5, color: [0.7, 0.62, 0.48] });
   /** Server hall: left voxel x of the T&S lettering, once per room, clear of the
    * artwork tall enough to reach the band. @type {number[]} */
   const bandAt = [];
@@ -456,24 +456,7 @@ export function buildOffice(sim, decor, map = [], theme = 'office', moodName) {
           const stripe = ty > 3.05 && ty < 3.45;
           const band = ty > 5.6 && ty < 6.1;
           if (dawnAt >= 0 && x >= dawnAt && x < dawnAt + 5 * V && ty > 4.2 && ty < 8.3) {
-            const u = (x - dawnAt) / (5 * V),
-              v = (ty - 4.2) / 4.1;
-            if (x - dawnAt < 2 || dawnAt + 5 * V - x <= 2 || ty < 4.45 || ty > 8.05)
-              vol.box(x, y, 0, x + 1, y + 1, 4, rgb('#4a4f58'));
-            else if (v < 0.12 + u * 0.42) vol.box(x, y, 0, x + 1, y + 1, 1, rgb('#3a3e46'));
-            else if (Math.hypot((u - 0.74) * 1.25, v - 0.6) < 0.075)
-              vol.box(x, y, 0, x + 1, y + 1, 1, rgb('#fff1c9'), MAT.EMISSIVE);
-            else
-              vol.box(
-                x,
-                y,
-                0,
-                x + 1,
-                y + 1,
-                1,
-                lerpColor(rgb('#d8643c'), rgb('#4f80b8'), v * 1.15 - 0.15),
-                MAT.EMISSIVE,
-              );
+            dawnRamp(vol, x - dawnAt, x, y);
             continue;
           }
           // Neon strips under the ceiling: lime and pink, the Inetum colours.
@@ -490,7 +473,7 @@ export function buildOffice(sim, decor, map = [], theme = 'office', moodName) {
               ? rgb('#f2c230')
               : rgb('#1c1c1c')
             : band
-              ? rgb('#2f6fd6')
+              ? PARK_ZONES[Math.floor(x / (ROOM_W * V)) % PARK_ZONES.length]
               : panel && inWindowBand
                 ? rgb('#8e949e')
                 : vary(rgb('#6b717c'), 0.07, 8)(x, y, 0);
@@ -1338,7 +1321,8 @@ function furnish({
       const cx = bay * 3 * V + 12;
       const c = cx >> 3;
       if (ground[c] !== base || tile(c, base) !== TILE.EMPTY) continue;
-      if (!onPanel(cx - 5) && !onPanel(cx + 5)) {
+      const byRamp = dawnAt >= 0 && cx + 6 > dawnAt && cx - 6 < dawnAt + 5 * V;
+      if (!onPanel(cx - 5) && !onPanel(cx + 5) && !byRamp) {
         const n = String(bay + 1).padStart(2, '0');
         [...n].forEach((ch, k) => {
           const g = DIGITS[+ch];
@@ -1365,6 +1349,29 @@ function furnish({
       vol.box(x + 3, F + 7, 4, x + 5, F + 11, 6, rgb('#c41d2f'));
       vol.box(x + 3, F + 11, 5, x + 4, F + 12, 6, rgb('#2a2f38'));
       vol.box(x + 2, F + 14, 3, x + 6, F + 16, 4, rgb('#d7263d'));
+    }
+    // One zone per room, as in a real car park: the level band takes its colour and
+    // its letter is painted big in a disc above the band, so no two rooms look alike.
+    // Kept clear of the props standing against the wall and of the lifts at the exit.
+    const crowded = decor
+      .filter((d) => d.type !== 'poster' && d.type !== 'whiteboard' && d.type !== 'desk')
+      .map((d) => d.x);
+    map.forEach((row) => [...row].forEach((ch, c) => ch === 'E' && crowded.push(c + 0.5)));
+    for (let room = 0; room * ROOM_W < w; room++) {
+      const zone = PARK_ZONES[room % PARK_ZONES.length];
+      for (let c = room * ROOM_W + 2; c < room * ROOM_W + 18 && c + 2 < w; c++) {
+        if (crowded.some((px) => Math.abs(px - (c + 1)) < 3.5)) continue;
+        const x = c * V;
+        if (onPanel(x - 3) || onPanel(x + 2 * V + 3)) continue;
+        if (dawnAt >= 0 && x + 2 * V + 3 > dawnAt && x - 3 < dawnAt + 5 * V) continue;
+        // Clear wall around it: no block or platform in front of the disc.
+        let hidden = false;
+        for (let q = c - 1; q <= c + 2; q++)
+          for (let r = 5; r <= 8; r++) if (tile(q, r) !== TILE.EMPTY) hidden = true;
+        if (hidden) continue;
+        zoneSign(vol, x + V, 59, String.fromCharCode(65 + room), zone);
+        break;
+      }
     }
   }
 
@@ -1721,6 +1728,87 @@ function wallFace(vol, theme, mood, paint, x0, y0, sz, c, r, open) {
           : pics[k],
     );
   }
+}
+
+const RAMP_JAMB = vary(rgb('#6b717c'), 0.07, 8);
+
+/** Car park zone colours, one per room in turn: none amber, red or white (hazards). */
+const PARK_ZONES = [rgb('#2f6fd6'), rgb('#16a08a'), rgb('#7b52d6'), rgb('#3f9e4d')];
+
+/**
+ * A car park zone sign painted on the back wall: a disc of the zone colour with a
+ * dark rim and the zone letter in white, twice the wall font's size.
+ * @param {Volume} vol
+ * @param {number} cx @param {number} cy Centre, in voxels.
+ * @param {string} letter One of the wall font's capitals.
+ * @param {number} color
+ */
+function zoneSign(vol, cx, cy, letter, color) {
+  const rim = lerpColor(color, rgb('#1b2233'), 0.45);
+  for (let dy = -8; dy < 8; dy++) {
+    const half = Math.round(Math.sqrt(64 - (dy + 0.5) ** 2));
+    vol.box(cx - half, cy + dy, 3, cx + half, cy + dy + 1, 4, (x) =>
+      Math.abs(x - cx + 0.5) > half - 1.5 ? rim : color,
+    );
+  }
+  const g = FONT[/** @type {keyof typeof FONT} */ (letter)];
+  g.forEach((row, i) => {
+    for (let k = 0; k < row.length; k++)
+      if (row[k] === '1') {
+        const px = cx - 3 + 2 * k,
+          py = cy + 3 - 2 * i;
+        vol.box(px, py, 4, px + 2, py + 2, 5, rgb('#f4f1ea'));
+      }
+  });
+}
+
+/**
+ * One voxel of the car park's access ramp, seen in section through an opening in
+ * the back wall (five tiles wide, rows 34 to 66): the ramp climbs to the right
+ * under its sloping slab, lit by tubes, and only at its top does the morning come
+ * in, pale sky over the street level. Two floors underground, no sun is in sight:
+ * the daylight is a glow at the end of the slope, never a view. A striped
+ * clearance beam tops the opening; the jambs are the wall itself, not a frame.
+ * @param {Volume} vol
+ * @param {number} lx Voxel x from the left jamb (0..39).
+ * @param {number} x @param {number} y Voxel position.
+ */
+function dawnRamp(vol, lx, x, y) {
+  const ly = y - 34;
+  if (lx < 2 || lx >= 38 || ly < 2) {
+    vol.box(x, y, 0, x + 1, y + 1, 3, RAMP_JAMB(x, y, 0));
+    return;
+  }
+  if (ly >= 27) {
+    // Clearance beam: concrete with yellow and black chevrons on its lower half.
+    const c = ly < 30 ? (((x + y) >> 2) % 2 ? rgb('#f2c230') : rgb('#1c1c1c')) : rgb('#7b818c');
+    vol.box(x, y, 0, x + 1, y + 1, 5, c);
+    return;
+  }
+  // t: 0 at the foot of the ramp, 1 at its top. The deck rises 15 rows across the
+  // opening under a slab 12 rows above it; the light is stepped in six bands so the
+  // greedy mesher merges the faces into few quads.
+  const t = (lx - 2) / 36,
+    r = ly - 2;
+  const deck = 1 + Math.floor(t * 15),
+    slab = deck + 12,
+    band = Math.floor(t * 6) / 5;
+  let c;
+  let m = /** @type {number} */ (MAT.MATTE);
+  if (r < deck - 3) c = rgb('#1d2025');
+  else if (r < deck - 1) c = rgb('#454951');
+  else if (r < deck) c = lerpColor(rgb('#8a8f98'), rgb('#d6d2c6'), band);
+  else if (r >= slab)
+    c = r === slab ? rgb('#30343c') : lerpColor(rgb('#4a4f58'), rgb('#6b717c'), band);
+  else if (t >= 0.8) {
+    // The way out: street-level daylight, pale sky above.
+    c = r > deck + 7 ? rgb('#cfe4f2') : rgb('#fff3d8');
+    m = MAT.EMISSIVE;
+  } else if (r === slab - 1 && lx % 9 < 4) {
+    c = rgb('#dff6ff');
+    m = MAT.EMISSIVE;
+  } else c = lerpColor(rgb('#2c3038'), rgb('#a8a294'), band * band);
+  vol.box(x, y, 0, x + 1, y + 1, 1, c, m);
 }
 
 /**
