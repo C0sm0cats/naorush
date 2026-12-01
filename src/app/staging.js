@@ -737,13 +737,22 @@ export class DynamicResolution {
     this.avg = 1 / 60;
     this.slow = 0;
     this.fast = 0;
+    /** Whether the previous step was a long one (over 0.25 s). */
+    this.long = false;
   }
 
   /** @param {number} dt @param {{scale: number}} renderer */
   update(dt, renderer) {
     // Automated captures run on a software renderer: keep full resolution there.
-    if (navigator.webdriver || dt <= 0 || dt >= 0.1) return;
-    this.avg += (dt - this.avg) * 0.05;
+    if (navigator.webdriver || dt <= 0) return;
+    // A lone long step is a freeze or a tab switch: skip it. Long steps in a row
+    // are a device stuck under 4 fps: they count, like every slow frame, capped
+    // at 0.1 s in the average so one hitch does not swing it.
+    const long = dt > 0.25;
+    const lone = long && !this.long;
+    this.long = long;
+    if (lone) return;
+    this.avg += (Math.min(dt, 0.1) - this.avg) * 0.05;
     this.slow = this.avg > 1 / 50 ? this.slow + dt : 0;
     this.fast = this.avg < 1 / 58 ? this.fast + dt : 0;
     if (this.slow > 2 && renderer.scale > 0.55) {
