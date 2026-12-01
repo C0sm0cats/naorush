@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { LEVELS } from '../src/data/levels/index.js';
-import { TILE, createSim } from '../src/game/sim.js';
+import { LEVELS, ROOM_W } from '../src/data/levels/index.js';
+import { HERO, TILE, createSim } from '../src/game/sim.js';
 import { MeshBuilder } from '../src/gfx/geometry.js';
 import { PROP_IDS, PROP_VARIANTS, propGeometry } from '../src/gfx/props.js';
 import {
@@ -44,6 +44,21 @@ function vertex(data, i) {
   const f = new Float32Array(data, i * STRIDE, 3);
   const n = new Int8Array(data, i * STRIDE + 12, 3);
   return { p: [...f], n: [...n] };
+}
+
+/** Extent of a prop model, in tiles from its anchor. @param {string} id */
+function extent(id) {
+  const g = propGeometry(/** @type {any} */ (id));
+  const d = new DataView(g.data);
+  const lo = [Infinity, Infinity, Infinity],
+    hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < g.data.byteLength / STRIDE; i++)
+    for (let k = 0; k < 3; k++) {
+      const v = d.getFloat32(i * STRIDE + k * 4, true);
+      lo[k] = Math.min(lo[k], v);
+      hi[k] = Math.max(hi[k], v);
+    }
+  return { lo, hi };
 }
 
 describe('voxel meshing', () => {
@@ -283,20 +298,6 @@ describe('set dressing', () => {
   });
 
   it('stands every decor prop on a floor, clear of the walls', () => {
-    /** Extent of a model. @param {string} id */
-    const extent = (id) => {
-      const g = propGeometry(/** @type {any} */ (id));
-      const d = new DataView(g.data);
-      const lo = [Infinity, Infinity, Infinity],
-        hi = [-Infinity, -Infinity, -Infinity];
-      for (let i = 0; i < g.data.byteLength / STRIDE; i++)
-        for (let k = 0; k < 3; k++) {
-          const v = d.getFloat32(i * STRIDE + k * 4, true);
-          lo[k] = Math.min(lo[k], v);
-          hi[k] = Math.max(hi[k], v);
-        }
-      return { lo, hi };
-    };
     const hung = new Set(['projector', 'truss']);
     for (const l of LEVELS) {
       const h = l.map.length;
@@ -326,6 +327,58 @@ describe('set dressing', () => {
           ).toBe(true);
       }
     }
+  });
+
+  it('keeps tall props clear of the hero dropped in the middle of a room (AV-5, AV-7)', () => {
+    // docs/STYLE.md « Entrée de salle » : where the captures and the audits drop the hero
+    // (the floor nearest the middle of each room, as scripts/captures.js finds it), no prop
+    // 1.2 tiles tall or more stands within 1.5 tiles of the hero's centre at body height.
+    const TALL = 1.2;
+    const hung = new Set(['projector', 'truss']);
+    /** @type {string[]} */
+    const near = [];
+    for (const l of LEVELS) {
+      const sim = createSim(l, 'kevin');
+      /** @param {number} c @param {number} r */
+      const at = (c, r) =>
+        r >= sim.h ? TILE.EMPTY : r < 0 ? TILE.SOLID : sim.tiles[c + r * sim.w];
+      const arenaRoom = l.boss ? Math.floor(l.boss.arena[0] / ROOM_W) : -1;
+      /** @type {Array<{room: number, x: number, y: number}>} */
+      const spots = [];
+      for (let room = 0; room * ROOM_W < sim.w; room++) {
+        if (room === arenaRoom) continue;
+        const mid = room * ROOM_W + ROOM_W / 2;
+        let spot = null;
+        for (let d = 0; !spot && d < ROOM_W / 2; d++)
+          for (const c of [mid + d, mid - d - 1]) {
+            if (spot || c < 1 || c >= sim.w - 1) continue;
+            for (let r = 1; r < sim.h; r++) {
+              const under = at(c, r - 1);
+              if (under !== TILE.SOLID && under !== TILE.CRATE) continue;
+              if (at(c, r) !== TILE.EMPTY || at(c, r + 1) !== TILE.EMPTY) continue;
+              spot = { room, x: c + 0.2, y: r };
+              break;
+            }
+          }
+        if (spot) spots.push(spot);
+      }
+      expect(spots.length, l.id).toBeGreaterThan(3);
+      for (const d of l.decor) {
+        if (['poster', 'whiteboard', 'desk'].includes(d.type) || hung.has(d.type)) continue;
+        const ids = PROP_VARIANTS[/** @type {keyof typeof PROP_VARIANTS} */ (d.type)] ?? [d.type];
+        const boxes = ids.map(extent);
+        const h = Math.max(...boxes.map((b) => b.hi[1]));
+        if (h < TALL) continue;
+        const x0 = d.x + Math.min(...boxes.map((b) => b.lo[0])),
+          x1 = d.x + Math.max(...boxes.map((b) => b.hi[0]));
+        for (const s of spots) {
+          const c = s.x + HERO.w / 2;
+          if (Math.max(x0 - c, c - x1) >= 1.5 || d.y >= s.y + HERO.h || d.y + h <= s.y) continue;
+          near.push(`${l.id} salle ${s.room} : ${d.type} x ${d.x} y ${d.y}`);
+        }
+      }
+    }
+    expect(near).toEqual([]);
   });
 
   it('draws the parked car one tile tall and four long, wheels on the floor', () => {

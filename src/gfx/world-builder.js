@@ -1404,18 +1404,26 @@ function furnish({
         vol.box(x - 3 + k, F + hgt - k * 4, 4, x + 4 - k, F + hgt - k * 4 + 1, 5, rgb('#4a505c'));
       vol.box(x, F + hgt, 4, x + 1, F + hgt + 1, 5, rgb('#ff3b3b'), MAT.EMISSIVE);
     }
-    // Golden hour: festoon lights strung between posts over the terrace.
+    // Golden hour: festoon lights strung between posts over the terrace, never across
+    // a billboard (AV-1) nor in front of the food truck's roof sign (AV-2).
     const bulbs = [rgb('#ffd27a'), rgb('#ffb066'), rgb('#fff1c9')];
     const z = zv(-2);
     const top = (base + 5) * V;
+    const truck = jokes.find((j) => j.kind === 'foodtruck');
     /** Whether a post can stand in column c, from the roof up to the string. @param {number} c */
     const post = (c) => {
       if (ground[c] !== base || onPanel(c * V) || c >= arena[0] - 2) return false;
       for (let r = base; r <= base + 5; r++) if (tile(c, r) !== TILE.EMPTY) return false;
       return true;
     };
+    /** Whether the string from column c to c + 10 crosses no artwork and no truck. @param {number} c */
+    const free = (c) => {
+      if (truck && c <= truck.c + truck.w && c + 10 >= truck.c - 1) return false;
+      for (let x = c * V + 4; x <= (c + 10) * V + 4; x++) if (onPanel(x)) return false;
+      return true;
+    };
     for (let c = 2; c + 10 < w; c += 10) {
-      if (!post(c) || !post(c + 10)) continue;
+      if (!post(c) || !post(c + 10) || !free(c)) continue;
       const a = c * V + 4,
         b = (c + 10) * V + 4;
       for (const px of [a, b]) vol.box(px, F, z, px + 1, top + 1, z + 1, rgb('#4a505c'));
