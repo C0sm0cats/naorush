@@ -262,17 +262,22 @@ export function autoRoll(box, o = {}) {
   return stop;
 }
 
+/** Free tiles the line-up needs above the floor: the tallest of the cast is ≈ 2.2 tiles. */
+export const CAST_HEADROOM = 4;
+
 /**
- * The first stretch of clear floor on a stage, where the cast can line up.
+ * The first stretch of clear floor on a stage, where the cast can line up, with
+ * `CAST_HEADROOM` empty tiles above it so no platform cuts through a head.
  * @param {import('../game/sim.js').Sim} sim
  * @param {(sim: import('../game/sim.js').Sim, c: number, r: number) => number} tileAt
  * @param {{SOLID: number, EMPTY: number}} TILE
  */
 export function clearFloor(sim, tileAt, TILE) {
-  const open = (/** @type {number} */ c) =>
-    tileAt(sim, c, 2) === TILE.SOLID &&
-    tileAt(sim, c, 3) === TILE.EMPTY &&
-    tileAt(sim, c, 4) === TILE.EMPTY;
+  const open = (/** @type {number} */ c) => {
+    if (tileAt(sim, c, 2) !== TILE.SOLID) return false;
+    for (let r = 3; r < 3 + CAST_HEADROOM; r++) if (tileAt(sim, c, r) !== TILE.EMPTY) return false;
+    return true;
+  };
   for (let c = 6; c < sim.w - 8; c++) {
     let ok = true;
     for (let k = 0; k < 6 && ok; k++) ok = open(c + k);
