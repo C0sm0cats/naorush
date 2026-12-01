@@ -2,7 +2,7 @@
 
 Une fiche par salle de chaque étape, écrite d’après les cartes (`src/data/levels/*.js`, salles de `ROOM_W` = 20 cases, noms tirés de `rooms`). Pour chaque salle : son **idée**, ce qu’elle **apprend** (un danger montré sans conséquence grave, ou une bulle d’aide `tips`), ce qu’elle **teste**, sa **surprise**, son **repos** et le **secret** de chaque héros quand il s’y trouve. Pour chaque étape : la courbe tension/repos, le moment mémorable, le gag propre et le temps le plus rapide.
 
-- **Dangers par salle** : la mesure de DF-1 (fauteuils, tiroirs, sprinklers, imprimantes, vidéoprojecteurs, collègues, stagiaires, aspirateurs, visios, flaques, dalles et classeurs ; une suite de dalles ou de câbles compte pour un). Le vide d’une étape à ciel ouvert n’est pas compté. La moyenne d’une étape à boss s’arrête à une demi-salle avant l’arène.
+- **Dangers par salle** : le décompte des dangers (fauteuils, tiroirs, sprinklers, imprimantes, vidéoprojecteurs, collègues, stagiaires, aspirateurs, visios, flaques, dalles et classeurs ; une suite de dalles ou de câbles compte pour un). Le vide d’une étape à ciel ouvert n’est pas compté. La moyenne d’une étape à boss s’arrête à une demi-salle avant l’arène.
 - **Temps le plus rapide** : la table `REFERENCE` de `src/app/medals.js` (route du solveur ; pour une étape à boss, trajet + combat parfait + sortie). L’or est à 1,6 × ce temps, l’argent à 2,5 ×.
 - **Secrets** : Kévin a une niche fermée par des cartons `A` (ses CR les cassent), Charline un rebord haut (double saut). Prouvés par `tests/level.test.js::hides a secret for each hero, on their own route`.
 - ⚠️ **Manque** signale ce qui reste à corriger : salle sans idée, salle qui en répète une autre, mécanique testée avant d’avoir été montrée sans danger. Chaque manque est un point du backlog (préfixe NV).
@@ -109,12 +109,12 @@ Le siège régional : visios, vidéoprojecteurs et la vanne qui coupe les sprink
 
 La finale de l’histoire, à ciel ouvert : trous dans la toiture, nacelles au-dessus du vide, puis Rodolphe à l’Espace VIP. Chaque salle combine un danger connu avec le vide (DF-1, PE-2).
 
-- **Courbe** : 1 · 2 · 3 · 3 · 3 · 7 · 4 · 4 · 4 · 2 · 2 · combat, moyenne 3,18 (2,00 avant le tour 12). Montée par paliers jusqu’au Toit végétalisé, trois salles soutenues, l’Héliport, puis le repos de la Terrasse VIP avant le duel.
+- **Courbe** : 1 · 2 · 3 · 3 · 3 · 7 · 4 · 4 · 4 · 2 · 2 · combat, moyenne 3,18 (2,00 avant la refonte de décembre 2026). Montée par paliers jusqu’au Toit végétalisé, trois salles soutenues, l’Héliport, puis le repos de la Terrasse VIP avant le duel.
 - **Moment mémorable** : la traversée du grand vide en nacelles à contretemps (Terrasse haute → Allée des parasols), puis l’Héliport.
 - **Gag propre** : le food truck garé au bord du toit (objet-gag de l’ambiance `dusk`), la flaque de champagne de la Terrasse VIP, et « buffet pour tout le monde ! ».
-- **Temps le plus rapide** : Kévin 119,1 s · Charline 116,4 s (trajet + combat parfait + sortie ; 120,3 et 114,8 s avant le tour 12).
-- **Combinaisons propres au toit** (PE-2) : tranchée de câbles entre deux clims (2), trappe cachée au bord d’un trou (2), îlot qui cède sous l’arrosage (6), câbles puis passerelle fragile sous un fauteuil (7), deux îlots fragiles sous les invitations (8), passerelle fragile puis réception au-delà des câbles (9), flaque de champagne devant un invité au téléphone (10).
-- **Arrivées sûres** (tour 12, QA-3 et JN-7) : au moins une seconde de course libre après chaque badge (`tests/level.test.js::leaves a second of free running after every badge`) ; aucun câble là où une nacelle arrive en haut (`::never lands a hero stepping off a lift top onto a danger`, toutes les étapes).
+- **Temps le plus rapide** : Kévin 122,3 s · Charline 112,4 s (trajet + combat parfait + sortie).
+- **Combinaisons propres au toit** : tranchée de câbles entre deux clims (2), trappe cachée au bord d’un trou (2), îlot qui cède sous l’arrosage (6), câbles puis passerelle fragile sous un fauteuil (7), deux îlots fragiles sous les invitations (8), passerelle fragile puis réception au-delà des câbles (9), flaque de champagne devant un invité au téléphone (10).
+- **Arrivées sûres** : au moins une seconde de course libre après chaque badge (`tests/level.test.js::leaves a second of free running after every badge`) ; aucun câble là où une nacelle arrive en haut (`::never lands a hero stepping off a lift top onto a danger`, toutes les étapes).
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
