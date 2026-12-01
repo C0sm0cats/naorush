@@ -75,6 +75,10 @@ Chacun a ses propres répliques, dans les dialogues comme dans les interludes.
 | Pause                           | Échap                      | Start        | ❚❚     |
 | Retour dans les menus           | Échap                      | B            | Fermer |
 
+**Chrono à découpes.** À l’entrée de chaque salle, une pastille « ⏱ 0:22,5 » donne ton temps de la salle et le compare à ton meilleur passage. Il faut donc deux passages d’une même étape pour voir une comparaison ; les résultats ajoutent alors une ligne « Salle par salle ».
+
+**Post-it d’entraide.** Quand tu repars au badge, le héros dit ce qui l’y a renvoyé et un post-it jaune marque l’endroit. Le toast de mort nomme la cause : câbles, vide, chute ou trappe. À essayer : au parking, les câbles vers la colonne 83. Les fosses à câbles sont lisibles de loin, avec leurs étincelles (une lueur lente à la place des flashs si l’option Flashs est coupée).
+
 Badge aux bornes Chronotime : en cas de pépin, tu repars de là. Les ramettes de papier rechargent les comptes rendus, les cafés rendent un cœur. Chaque piège prévient (une secousse, un voyant, une goutte) et se répète à l’identique au deuxième essai. Gare aux flaques signalées par un panneau jaune et au sol sous les sprinklers : ça glisse, il faut freiner plus tôt. La progression est sauvegardée à chaque étape, et en pause la musique passe en attente téléphonique.
 
 ## Pour rejouer
@@ -124,16 +128,18 @@ npm run screenshots  # captures et GIF du README (avec npm run dev lancé, et ff
 npm run sweep        # parcourt toutes les étapes et signale les erreurs (avec npm run dev lancé)
 ```
 
+Pour cibler un passage sans rejouer l’étape, un kit en ligne de commande rejoue chaque preuve en quelques secondes : `npm run kit -- rooms|deaths|solve|boss|link` (c’est `node scripts/kit.js`). `link` imprime un lien direct de dev, de la forme `?stage=4&room=3&hero=c&boss=2&freeze=1&assist=1` (étape, salle, héros, phase de boss, simulation figée, mode détente), qui ne marche que sur un build de dev. Les salles sont décrites dans [docs/ROOMS.md](docs/ROOMS.md) et les règles de décor dans [docs/STYLE.md](docs/STYLE.md).
+
 Pages de vérification, en local comme sur le jeu en ligne : `?sounds` pour écouter chaque musique et chaque bruitage, `?gallery` pour voir tous les personnages de près, `?perf` pour afficher les mesures de performance (`?perf=low` en qualité réduite).
 
-| Dossier          | Contenu                                                                                                         |
-| ---------------- | --------------------------------------------------------------------------------------------------------------- |
-| `src/game/`      | Simulation : `world.js` (types, collisions), `sim.js` (héros), `traps.js`, `enemies.js`, `boss.js`, `solver.js` |
-| `src/gfx/`       | Rendu WebGL2, voxels, personnages, accessoires, affiches, tableaux                                              |
-| `src/app/`       | Scène, caméra, entrées, interface, interlude, médailles, défi du jour, trophées, effets, audio                  |
-| `src/data/`      | Étapes (`levels/`), distribution, répliques, contenus Inetum                                                    |
-| `tests/`, `e2e/` | Tests unitaires et de bout en bout                                                                              |
-| `docs/`          | Captures et [guide pour créer une étape](docs/CREER-UNE-ETAPE.md)                                               |
+| Dossier          | Contenu                                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `src/game/`      | Simulation : `world.js` (types, collisions), `sim.js` (héros), `traps.js`, `enemies.js`, `boss.js`, `solver.js`    |
+| `src/gfx/`       | Rendu WebGL2, voxels, personnages, accessoires, affiches, tableaux                                                 |
+| `src/app/`       | Scène, caméra, entrées, interface, interlude, médailles, défi du jour, trophées, effets, audio                     |
+| `src/data/`      | Étapes (`levels/`), distribution, répliques, contenus Inetum                                                       |
+| `tests/`, `e2e/` | Tests unitaires et de bout en bout                                                                                 |
+| `docs/`          | Captures, [guide pour créer une étape](docs/CREER-UNE-ETAPE.md), [salles](docs/ROOMS.md) et [style](docs/STYLE.md) |
 
 Le déploiement sur GitHub Pages est automatique à chaque push sur `main`.
 
