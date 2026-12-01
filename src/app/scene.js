@@ -1,3 +1,4 @@
+import { CAUSES } from '../data/barks.js';
 import { CAST } from '../data/cast.js';
 import { LEVELS } from '../data/levels/index.js';
 import {
@@ -17,9 +18,11 @@ import { Mesh, Sprite, perfStats } from '../gfx/renderer.js';
 import { buildThings } from '../gfx/things.js';
 import { MAT, Volume, meshVolume } from '../gfx/voxels.js';
 import { BOSS_STAGE_SCALE } from '../game/boss.js';
+import { solid } from '../game/world.js';
 import { HERO, TILE } from '../game/sim.js';
 import { assetUrl, crop, loadImage } from './assets.js';
 import { buildStage } from './build-worker.js';
+import { POST_IT, POST_IT_MAX, PostIts, noteX } from './dialogue.js';
 import { drawThing } from './draw-things.js';
 import { bossPose, dancePose, heroLayers, heroPose, idlePose } from './poses.js';
 import { title } from './title.js';
@@ -183,6 +186,59 @@ function exitSign() {
   g.lineTo(282, 84);
   g.closePath();
   g.fill();
+  return c;
+}
+
+/**
+ * A yellow post-it naming what sent the hero back to the badge (IN-3): drawn once
+ * per death, never per frame. @param {string} label @param {number} n Deaths here.
+ */
+function postItArt(label, n) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 192;
+  const g = /** @type {CanvasRenderingContext2D} */ (c.getContext('2d'));
+  // The note, its bottom-right corner curling up.
+  g.fillStyle = '#ffd84a';
+  g.beginPath();
+  g.moveTo(6, 6);
+  g.lineTo(186, 6);
+  g.lineTo(186, 150);
+  g.lineTo(150, 186);
+  g.lineTo(6, 186);
+  g.closePath();
+  g.fill();
+  g.fillStyle = '#e8b81e';
+  g.beginPath();
+  g.moveTo(186, 150);
+  g.lineTo(150, 150);
+  g.lineTo(150, 186);
+  g.closePath();
+  g.fill();
+  // The sticky band at the top.
+  g.fillStyle = '#ffe682';
+  g.fillRect(6, 6, 180, 30);
+  // The cause, in felt pen, on one or two lines.
+  g.fillStyle = '#3b2a0c';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = '800 38px system-ui, sans-serif';
+  const words = label.split(' ');
+  const lines =
+    words.length > 1 && g.measureText(label).width > 168
+      ? [words[0], words.slice(1).join(' ')]
+      : [label];
+  lines.forEach((line, i) => g.fillText(line, 96, 96 + (i - (lines.length - 1) / 2) * 42, 172));
+  // A pen stroke under it, and how many times it happened here.
+  g.strokeStyle = '#c0392b';
+  g.lineWidth = 6;
+  g.beginPath();
+  g.moveTo(40, 150);
+  g.lineTo(120, 146);
+  g.stroke();
+  if (n > 1) {
+    g.font = '800 30px system-ui, sans-serif';
+    g.fillText(`×${n}`, 150, 52);
+  }
   return c;
 }
 
@@ -368,6 +424,15 @@ export class LevelView {
     this.beats = { land: -1, jump: -1, throw: -1, joy: -1, drop: 0 };
     /** Seconds the hero has stood still. */
     this.still = 0;
+    /** Post-its where the hero went back to the badge (IN-3), one sprite per slot. */
+    this.notes = new PostIts();
+    /** @type {Array<Sprite | null>} */
+    this.noteSprites = Array.from({ length: POST_IT_MAX }, () => null);
+    /** The simulation the notes belong to: a restart takes them down. @type {Sim | null} */
+    this.notesOf = null;
+    /** Where the hero last stood on the floor (a fall into the void leaves its note there). */
+    this.groundX = 0;
+    this.groundY = 0;
     main += performance.now() - start;
   }
 
@@ -432,6 +497,41 @@ export class LevelView {
     if (e.type === 'throw') this.throwAt = time;
     if (e.type === 'ticket' || e.type === 'secret' || e.type === 'key' || e.type === 'checkpoint')
       this.joyAt = time;
+    if (e.type === 'death') this.stick(e);
+  }
+
+  /**
+   * Sticks a post-it where the hero went back to the badge: on the spot, or at the
+   * edge they last stood on after a fall into the void.
+   * @param {import('../game/sim.js').SimEvent} e
+   */
+  stick(e) {
+    const cause = e.cause ?? '';
+    const fell = cause === 'void' || e.y < 0;
+    const y = fell ? this.groundY : e.y - 0.8;
+    const sim = this.notesOf;
+    const spot = fell ? this.groundX : e.x;
+    const x = sim ? noteX(spot, y, (c, r) => solid(sim, c, r)) : spot;
+    const i = this.notes.add(cause, x, y);
+    this.unstick(i);
+    const label = CAUSES[cause]?.label ?? 'Prudence';
+    const at = [this.notes.x[i] - POST_IT.w / 2, this.notes.y[i] + POST_IT.lift, POST_IT.z];
+    const sprite = new Sprite(this.gl, postItArt(label, this.notes.n[i]), [
+      ...at,
+      POST_IT.w,
+      POST_IT.w,
+    ]);
+    this.noteSprites[i] = sprite;
+    this.sprites.push(sprite);
+  }
+
+  /** Takes down the post-it in slot i. @param {number} i */
+  unstick(i) {
+    const old = this.noteSprites[i];
+    if (!old) return;
+    old.dispose(this.gl);
+    this.sprites.splice(this.sprites.indexOf(old), 1);
+    this.noteSprites[i] = null;
   }
 
   /**
@@ -555,6 +655,12 @@ export class LevelView {
     pool.reset();
     const items = this.frame;
     items.length = 0;
+    if (sim !== this.notesOf) {
+      // A new run of the stage: its post-its come down.
+      this.notesOf = sim;
+      for (let i = 0; i < POST_IT_MAX; i++) this.unstick(i);
+      this.notes.clear();
+    }
     if (this.party) {
       // The end: everybody celebrates the signed envelope at the Espace VIP.
       for (let i = 0; i < CROWD.length; i++) {
@@ -671,6 +777,10 @@ export class LevelView {
   /** @param {DrawItem[]} items @param {Sim} sim @param {number} t */
   drawHero(items, sim, t) {
     const h = sim.hero;
+    if (h.state === 'ground') {
+      this.groundX = h.x + HERO.w / 2;
+      this.groundY = h.y;
+    }
     const dt = t - (this.lastDraw ?? t);
     this.lastDraw = t;
     this.still = h.state === 'ground' && Math.abs(h.vx) < 0.05 && !sim.won ? this.still + dt : 0;

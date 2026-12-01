@@ -924,6 +924,7 @@ function onEvent(e) {
       break;
     case 'death':
       if (sim.gameOver) gameOverTimer = 1.1;
+      bubbles.died(e.cause);
       break;
     case 'respawn': {
       // A quick dip to black hides the jump back to the badge.
@@ -931,7 +932,10 @@ function onEvent(e) {
       fade.classList.remove('on');
       void fade.offsetWidth;
       fade.classList.add('on');
-      say(heroId, 'respawn');
+      // NA-1: every other time, the hero names what sent them back (forced: the
+      // bubble of the blow itself is still up).
+      const moment = bubbles.respawned(heroId);
+      say(heroId, moment, moment !== 'respawn');
       break;
     }
     case 'bossStart':

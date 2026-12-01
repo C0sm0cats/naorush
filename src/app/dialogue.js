@@ -1,4 +1,4 @@
-import { BARKS, HERO_TAKES, STAGE_BARKS } from '../data/barks.js';
+import { BARKS, CAUSES, HERO_TAKES, STAGE_BARKS } from '../data/barks.js';
 import { CAST } from '../data/cast.js';
 import { project } from '../gfx/mat4.js';
 import { fillKeys } from './input.js';
@@ -96,6 +96,101 @@ export class Dialogue {
   }
 }
 
+/**
+ * A moment's shared lines for a speaker: BARKS, or for `death:<cause>` the hero's
+ * lines about that cause (CAUSES).
+ * @param {string} who @param {string} moment @returns {string[] | undefined}
+ */
+export function sharedLines(who, moment) {
+  if (!moment.startsWith('death:')) return BARKS[who]?.[moment];
+  const cause = CAUSES[moment.slice(6)];
+  return cause?.[/** @type {'kevin'|'charline'} */ (who)];
+}
+
+/**
+ * What a hero says after going back to the badge: every other time (the first
+ * included) a line about what sent them back, otherwise (or for a cause without
+ * lines) one of the usual `respawn` lines.
+ * @param {number} n Respawns already seen this stage. @param {string} cause The death's cause ('' when unknown).
+ * @param {string} who The hero's CAST id.
+ */
+export function respawnMoment(n, cause, who) {
+  return n % 2 === 0 && sharedLines(who, `death:${cause}`)?.length ? `death:${cause}` : 'respawn';
+}
+
+/** How many post-its a stage keeps at once (the oldest one goes first). */
+export const POST_IT_MAX = 3;
+
+/** Post-it size, how high above the hero's feet it sticks, and its depth (behind the hero). */
+export const POST_IT = { w: 0.9, lift: 1.05, z: -0.95 };
+
+/**
+ * Where a post-it goes so that no wall hides it: slid sideways out of any solid
+ * tile its square would overlap (a death against a pit's wall, say).
+ * @param {number} x Centre. @param {number} y The hero's feet.
+ * @param {(c: number, r: number) => boolean} solidAt
+ * @returns {number} The centre to use.
+ */
+export function noteX(x, y, solidAt) {
+  const half = POST_IT.w / 2;
+  const rows = [Math.floor(y + POST_IT.lift), Math.floor(y + POST_IT.lift + POST_IT.w)];
+  const blocked = (/** @type {number} */ c) => rows.some((r) => solidAt(c, r));
+  for (let k = 0; k < 2; k++) {
+    if (blocked(Math.floor(x - half))) x = Math.floor(x - half) + 1 + half;
+    else if (blocked(Math.floor(x + half))) x = Math.floor(x + half) - half;
+  }
+  return x;
+}
+
+/**
+ * The post-its left where the hero went back to the badge (IN-3): at most
+ * {@link POST_IT_MAX}, in preallocated slots; a death next to an existing note
+ * updates it (and counts) instead of sticking a new one.
+ */
+export class PostIts {
+  constructor() {
+    this.x = new Float32Array(POST_IT_MAX);
+    this.y = new Float32Array(POST_IT_MAX);
+    /** Deaths counted on each note. */
+    this.n = new Uint8Array(POST_IT_MAX);
+    /** @type {string[]} */
+    this.cause = Array.from({ length: POST_IT_MAX }, () => '');
+    this.count = 0;
+    /** The slot to reuse once every slot is taken. */
+    this.oldest = 0;
+  }
+
+  clear() {
+    this.count = 0;
+    this.oldest = 0;
+  }
+
+  /**
+   * Sticks a note (or updates the one already there).
+   * @param {string} cause @param {number} x @param {number} y Where the hero last stood.
+   * @returns {number} The slot written.
+   */
+  add(cause, x, y) {
+    for (let i = 0; i < this.count; i++)
+      if (Math.abs(this.x[i] - x) < 2 && Math.abs(this.y[i] - y) < 1.5) {
+        this.cause[i] = cause;
+        this.n[i] = Math.min(9, this.n[i] + 1);
+        return i;
+      }
+    let i = this.count;
+    if (i < POST_IT_MAX) this.count++;
+    else {
+      i = this.oldest;
+      this.oldest = (i + 1) % POST_IT_MAX;
+    }
+    this.x[i] = x;
+    this.y[i] = y;
+    this.n[i] = 1;
+    this.cause[i] = cause;
+    return i;
+  }
+}
+
 /** World point to CSS pixels. @param {Float32Array} vp @param {number} x @param {number} y */
 function toScreen(vp, x, y) {
   const p = project(vp, x, y, 0);
@@ -155,6 +250,8 @@ export class BarkDeck {
     this.local = {};
     /** Lines dealt this stage, per speaker and moment. @type {Map<string, number>} */
     this.used = new Map();
+    /** The last line said, per speaker and moment. @type {Map<string, string>} */
+    this.said = new Map();
   }
 
   /** A new stage (or a restart): fresh bags. @param {Record<string, Record<string, string[]>>} [local] */
@@ -162,19 +259,31 @@ export class BarkDeck {
     this.bag.reset();
     this.local = local;
     this.used.clear();
+    this.said.clear();
   }
 
   /** @param {string} who @param {string} moment @returns {string | undefined} */
   next(who, moment) {
     const local = this.local[who]?.[moment] ?? [];
-    const shared = BARKS[who]?.[moment] ?? [];
+    const shared = sharedLines(who, moment) ?? [];
     const key = `${who}:${moment}`;
     const used = this.used.get(key) ?? 0;
     this.used.set(key, used + 1);
-    if (used < local.length) return local[this.bag.next(`${key}:stage`, local.length)];
-    if (used < local.length + shared.length) return shared[this.bag.next(key, shared.length)];
+    if (used < local.length + shared.length) {
+      const line =
+        used < local.length
+          ? local[this.bag.next(`${key}:stage`, local.length)]
+          : shared[this.bag.next(key, shared.length)];
+      this.said.set(key, line);
+      return line;
+    }
+    // Every line said: shuffled rounds over all of them, never opening on the one just said.
     const all = [...local, ...shared];
-    return all[this.bag.next(`${key}:all`, all.length)];
+    let line = all[this.bag.next(`${key}:all`, all.length)];
+    if (line === this.said.get(key) && all.length > 1)
+      line = all[this.bag.next(`${key}:all`, all.length)];
+    this.said.set(key, line);
+    return line;
   }
 }
 
@@ -212,6 +321,22 @@ export class Bubbles {
     this.onLine = () => {};
     /** The CAST id of the partner waiting at the exit, once known: lines in their own voice. */
     this.partner = '';
+    /** What sent the hero back to the badge last ('' when unknown), and respawns this stage. */
+    this.cause = '';
+    this.respawns = 0;
+  }
+
+  /** A death: remembers why, for the line after the respawn. @param {string} [cause] */
+  died(cause = '') {
+    this.cause = cause;
+  }
+
+  /**
+   * Back at the badge: the moment to say, naming the cause every other time
+   * (see {@link respawnMoment}). @param {string} who The hero's CAST id.
+   */
+  respawned(who) {
+    return respawnMoment(this.respawns++, this.cause, who);
   }
 
   /**
@@ -227,6 +352,8 @@ export class Bubbles {
     this.teaserLines = own?.teaser?.lines ?? {};
     this.teased = false;
     this.last = {};
+    this.cause = '';
+    this.respawns = 0;
     this.clear();
   }
 
@@ -252,8 +379,8 @@ export class Bubbles {
    */
   say(who, moment, force = false) {
     // The partner at the exit speaks in their own voice when there are lines for it.
-    const voice = who === 'partner' && BARKS[this.partner]?.[moment] ? this.partner : who;
-    if (!BARKS[voice]?.[moment] && !this.deck.local[voice]?.[moment]) return;
+    const voice = who === 'partner' && sharedLines(this.partner, moment) ? this.partner : who;
+    if (!sharedLines(voice, moment) && !this.deck.local[voice]?.[moment]) return;
     const key = `${who}:${moment}`;
     const now = performance.now() / 1000;
     if (!force && (now - (this.last[key] ?? -99) < 8 || this.time > 0.4 || this.queue.length))

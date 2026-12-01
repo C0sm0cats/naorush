@@ -627,6 +627,243 @@ export const BARKS = {
 };
 
 /**
+ * Why a hero went back to the badge (the `cause` of the sim's `hurt()`), for the
+ * post-it left where it happened (`label`, `tip`) and for the line each hero says
+ * after the respawn, every other time (see `respawnMoment` in dialogue.js). Every
+ * cause `hurt()` and `knock()` are called with has an entry: any blow can be the
+ * last heart's.
+ * @type {Record<string, {label: string, tip: string, kevin: string[], charline: string[]}>}
+ */
+export const CAUSES = {
+  fall: {
+    label: 'Chute',
+    tip: 'Descends par paliers.',
+    kevin: [
+      'Dénivelé sous-estimé. Je descends par paliers.',
+      'Note au REX : les étages se descendent un par un.',
+    ],
+    charline: [
+      'Trop haut ! Cette fois, je descends en douceur.',
+      'Petit saut, gros atterrissage… On fera plus court !',
+    ],
+  },
+  cables: {
+    label: 'Câbles',
+    tip: 'Saute par-dessus.',
+    kevin: [
+      'Câbles dénudés : je passe par le haut.',
+      'Risque électrique ajouté au RAID. On saute.',
+      'Les câbles, on les enjambe. Procédure notée.',
+    ],
+    charline: [
+      'Ces câbles ? Un grand saut et c’est réglé !',
+      'Bzzt ! Cette fois, je passe au-dessus.',
+      'Les câbles, je les enjambe, promis !',
+    ],
+  },
+  void: {
+    label: 'Le vide',
+    tip: 'Prends de l’élan.',
+    kevin: [
+      'Le vide. Cette fois, je prends plus d’élan.',
+      'Écart de distance. Je recalcule le saut.',
+      'Leçon du jour : regarder où l’on atterrit.',
+    ],
+    charline: [
+      'Ce trou ! Cette fois, je prends de l’élan.',
+      'Un pas de trop… Je saute plus tôt !',
+      'Le vide, très peu pour moi. On y retourne !',
+    ],
+  },
+  panel: {
+    label: 'Ça tombe',
+    tip: 'Ça craque ? Passe vite.',
+    kevin: [
+      'Ça craquait au-dessus. Je passe sans m’arrêter.',
+      'Ce qui craque finit par tomber. C’est noté.',
+    ],
+    charline: ['Un craquement là-haut ? Je file sans traîner !', 'Ça tombe, moi je cours !'],
+  },
+  chair: {
+    label: 'Fauteuil',
+    tip: 'Saute-le quand il roule.',
+    kevin: [
+      'Fauteuil à roulettes : trajectoire anticipée, je saute.',
+      'Un fauteuil lancé ne freine pas. Je saute.',
+    ],
+    charline: [
+      'Ce fauteuil roule plus vite que mon forecast !',
+      'Un fauteuil fonce sur moi ? Hop, je saute !',
+    ],
+  },
+  drawer: {
+    label: 'Tiroir',
+    tip: 'Passe quand il se ferme.',
+    kevin: [
+      'Ce tiroir a son rythme. J’attends mon créneau.',
+      'Tiroir ouvert : je passe à la fermeture.',
+    ],
+    charline: [
+      'Clac ! Je passerai entre deux claquements.',
+      'Ce tiroir a du caractère. J’attends qu’il se ferme !',
+    ],
+  },
+  water: {
+    label: 'Sprinkler',
+    tip: 'Ça goutte ? Attends.',
+    kevin: [
+      'Sprinkler : une goutte, puis la douche. J’attends.',
+      'Il goutte avant d’arroser. Signal noté.',
+    ],
+    charline: [
+      'Douche gratuite ! Je passe dès que ça s’arrête.',
+      'Quand ça goutte, j’attends. Mon brushing me dit merci !',
+    ],
+  },
+  paper: {
+    label: 'Imprimante',
+    tip: 'Elle clignote, puis tire.',
+    kevin: [
+      'L’imprimante clignote avant de tirer. Je saute la feuille.',
+      'Impression non sollicitée. J’enjambe la suivante.',
+    ],
+    charline: [
+      'Ces feuilles volent vite ! Je saute au clignotement.',
+      'Imprimante en mode rafale… Je saute la suivante !',
+    ],
+  },
+  bottle: {
+    label: 'Bonbonne',
+    tip: 'Saute-la, elle roule.',
+    kevin: [
+      'Bonbonne en roue libre. Je la saute.',
+      'Une bonbonne lancée ne s’arrête pas. On saute.',
+    ],
+    charline: [
+      'Cette bonbonne roule plus vite que moi ! Je la saute.',
+      'Hydratation express ! Je saute la prochaine.',
+    ],
+  },
+  intern: {
+    label: 'Stagiaire',
+    tip: 'Laisse-le passer.',
+    kevin: [
+      'Le stagiaire était pressé. Je lui laisse la priorité.',
+      'Stagiaire motivé, dossiers urgents. Je m’écarte.',
+    ],
+    charline: [
+      'Il court avec ses dossiers ! Je le laisse passer.',
+      'Quelle énergie, ce stagiaire ! Je m’écarte.',
+    ],
+  },
+  vacuum: {
+    label: 'Robot aspi',
+    tip: 'Saute dessus !',
+    kevin: [
+      'Le robot aspirateur est un tremplin. On monte dessus.',
+      'Approche latérale du robot : rejetée. Par le haut.',
+    ],
+    charline: [
+      'Ce robot est un tremplin : je saute dessus !',
+      'Pris de côté… Par le haut, c’est bien mieux !',
+    ],
+  },
+  visio: {
+    label: 'Visio',
+    tip: 'Un CR, et il coupe le micro.',
+    kevin: [
+      'Manager en visio. Un CR d’abord, et il passe en muet.',
+      'Je l’ai coupé en pleine visio. Un CR la prochaine fois.',
+    ],
+    charline: [
+      'Oups, je suis entrée dans le champ de la caméra !',
+      'Il était en visio… Un CR, et je passe !',
+    ],
+  },
+  invite: {
+    label: 'Invitation',
+    tip: 'Saute les invitations.',
+    kevin: [
+      'Invitation reçue de plein fouet. Je saute la suivante.',
+      'Agenda déjà plein : j’esquive les invitations.',
+    ],
+    charline: [
+      'Encore une invitation ! Je saute la prochaine.',
+      'Mon agenda est complet, j’esquive !',
+    ],
+  },
+  kpi: {
+    label: 'Slide KPI',
+    tip: 'Un CR l’arrête en vol.',
+    kevin: [
+      'Slide KPI : un CR l’arrête en plein vol.',
+      'Indicateur reçu. Je réponds par un CR, la prochaine fois.',
+    ],
+    charline: [
+      'Ces KPI volent haut ! Un CR et c’est réglé.',
+      'Belle slide ! Je l’intercepte avec un CR.',
+    ],
+  },
+  wave: {
+    label: 'Onde au sol',
+    tip: 'Saute quand elle arrive.',
+    kevin: [
+      'Onde de choc au sol : je saute au bon moment.',
+      'Il s’accroupit, l’onde suit. Je saute.',
+    ],
+    charline: ['Quelle onde ! Je saute dès qu’il atterrit.', 'L’onde court au sol, moi je saute !'],
+  },
+  rack: {
+    label: 'Baie serveur',
+    tip: 'Évite son ombre au sol.',
+    kevin: [
+      'Baie serveur : son ombre au sol prévient. Je m’écarte.',
+      'Ombre au sol, baie qui tombe. C’est noté.',
+    ],
+    charline: [
+      'Une ombre au sol ? Je file avant la baie !',
+      'Ces baies tombent pile sur leur ombre. J’esquive !',
+    ],
+  },
+  cable: {
+    label: 'Zone câblée',
+    tip: 'Sors de la zone signalée.',
+    kevin: [
+      'Zone câblée signalée : je la quitte à temps.',
+      'Le sol prévient avant le courant. Je me décale.',
+    ],
+    charline: [
+      'Le sol clignote ? Je change de place !',
+      'Zone électrique ! Je m’en écarte plus vite.',
+    ],
+  },
+  spot: {
+    label: 'Projecteur',
+    tip: 'Sors de la lumière.',
+    kevin: [
+      'Zone éclairée au sol : je sors du cadre.',
+      'Le projecteur prévient. Je me décale à temps.',
+    ],
+    charline: [
+      'Ce n’était pas mon moment sous les projecteurs !',
+      'La lumière s’allume ? Je file ailleurs !',
+    ],
+  },
+  boss: {
+    label: 'Trop près',
+    tip: 'Garde tes distances.',
+    kevin: [
+      'Trop près du directeur. Je garde une distance professionnelle.',
+      'Contact direct non planifié. Je reprends à distance.',
+    ],
+    charline: [
+      'Trop près ! Je garde mes distances et mes arguments.',
+      'Quelle présence ! Je reste à bonne distance.',
+    ],
+  },
+};
+
+/**
  * Each stage's own bubbles, said before the shared ones, and its set-piece
  * teaser: two bubbles when the hero badges at the last checkpoint before tile
  * column `at` (where the set piece starts).
