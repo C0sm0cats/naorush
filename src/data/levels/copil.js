@@ -64,7 +64,7 @@ export const COPIL = {
   decor: [
     { type: 'poster', id: 'copil', x: 2.4, y: 5 },
     { type: 'plant', x: 15.6, y: 3 },
-    { type: 'poster', id: 'gofluent', x: 22.4, y: 4.4 },
+    { type: 'poster', id: 'gofluent', x: 20.6, y: 4.4 },
     { type: 'chair', x: 26.2, y: 3, z: -1.6 },
     { type: 'poster', id: 'success-factors', x: 28.6, y: 3.9 },
     { type: 'monitorCall', x: 30.8, y: 8, z: -1.8 },

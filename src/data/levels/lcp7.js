@@ -76,7 +76,7 @@ export const LCP7 = {
     { type: 'poster', id: 'sap-concur', x: 100.8, y: 4.4 },
     { type: 'plantSmall', x: 105.4, y: 7, z: -1.8 },
     { type: 'monitor', x: 107.6, y: 7, z: -1.8 },
-    { type: 'poster', id: 'celine-dion', x: 108.4, y: 7.8 },
+    { type: 'poster', id: 'celine-dion', x: 111.5, y: 7 },
     { type: 'poster', id: 'swile', x: 113.6, y: 4.2 },
     { type: 'printer', x: 113.8, y: 3 },
     { type: 'binders', x: 119, y: 3, z: -1.8 },
