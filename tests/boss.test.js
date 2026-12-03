@@ -10,7 +10,9 @@ import {
   PATTERNS,
   RISERS,
   arenaFloor,
+  bossHeight,
   consultLength,
+  hitBoss,
 } from '../src/game/boss.js';
 import { HERO, createSim, step } from '../src/game/sim.js';
 import { DT, TILE, hurt, make, solid } from '../src/game/world.js';
@@ -771,6 +773,74 @@ describe('Julien’s phase change and signing (QA)', () => {
       expect(c).toBeLessThan(x1);
       expect(Math.abs((key?.x ?? 0) - b.x)).toBeLessThan(4);
     }
+  });
+});
+
+describe('Rodolphe’s phase change (QA)', () => {
+  /**
+   * Rodolphe at his last phase-1 consult, standing at `bx` (from the arena
+   * floor's start), the hero standing still at `hx`, both on the floor; then the
+   * argument that brings the trusses down.
+   * @param {number} bx @param {number} hx
+   */
+  const phase2 = (bx, hx) => {
+    const s = createSim(ROOFTOP, 'kevin');
+    const b = s.things.find((t) => t.kind === 'boss');
+    if (!b) throw new Error('no boss');
+    Object.assign(s.hero, { x: ROOF0 + 4, y: 3, invuln: 1e9 });
+    runUntil(s, IDLE, () => b.state === 'consult', 60 * 30);
+    const [x0] = arenaFloor(s, b);
+    const floor = b.y0 ?? b.y;
+    Object.assign(b, { x: x0 + bx, hp: PATTERNS.regionalDirector.phases[0] + 1, t: 0.2 });
+    Object.assign(s.hero, { x: x0 + hx - HERO.w / 2, y: floor, vx: 0, vy: 0, invuln: 0 });
+    hitBoss(s, b);
+    expect(b.state).toBe('phase');
+    return { s, b, x0, floor };
+  };
+  /** @param {Thing} b */
+  const stepOff = (b) =>
+    /** @type {{stepOff?: number | null}} */ (/** @type {unknown} */ (b)).stepOff;
+
+  it('trusses wait above Rodolphe while he steps off', () => {
+    // Under the first truss (columns 2–3), the hero just off its near end:
+    // he steps off the other way, never into the hero, and the truss waits for him.
+    for (const [bx, hx] of [
+      [2.6, 1.1],
+      [1.7, 0.5],
+      [3.3, 4.8],
+      [8.6, 7.1],
+    ]) {
+      const { s, b, floor } = phase2(bx, hx);
+      const hearts = s.hero.hearts;
+      while (b.state === 'phase') {
+        step(s, IDLE);
+        for (const r of risers(s))
+          if (b.x + 0.4 > r.x && b.x - 0.4 < r.x + (r.w ?? 2))
+            expect(r.y - 1, `truss over him at x=${b.x.toFixed(2)}`).toBeGreaterThan(
+              b.y + bossHeight(s),
+            );
+      }
+      expect(s.hero.hearts, `bx=${bx} hx=${hx}`).toBe(hearts);
+      expect(risers(s).every((r) => r.state === 'set')).toBe(true);
+      for (const c of [Math.floor(b.x - 0.4), Math.floor(b.x + 0.4)])
+        expect(solid(s, c, floor)).toBe(false);
+    }
+  });
+
+  it('phase step-off target is chosen once', () => {
+    const { s, b } = phase2(2.6, 12);
+    expect(stepOff(b)).toBeUndefined();
+    step(s, IDLE);
+    const to = stepOff(b);
+    expect(typeof to).toBe('number');
+    // The hero moving around does not make him think again.
+    for (let f = 0; b.state === 'phase'; f++) {
+      s.hero.x = b.x + 3 + (f % 5);
+      step(s, IDLE);
+      if (b.state === 'phase') expect(stepOff(b)).toBe(to);
+    }
+    expect(b.x).toBeCloseTo(to ?? 0, 0);
+    expect(stepOff(b)).toBeUndefined();
   });
 });
 

@@ -165,6 +165,8 @@ export const LEAP_HALF = 0.75;
 export const HEADROOM = 4;
 /** Free tiles he needs to walk somewhere (his height). */
 const PASS = 3;
+/** How near a director's centre a hero's centre gets before he is pushed back (and a margin). */
+const TOUCH = 0.7;
 /** Walking pace between stations (tiles/s). */
 const WALK = 3.5;
 /** Julien's server racks, from the arena floor's start (his console is his home spot). */
@@ -212,6 +214,12 @@ export function consultLength(s, b) {
   const base = PATTERNS[s.boss?.id ?? 'techServicesDirector'].consult[(b.phase ?? 1) - 1] ?? 1;
   return s.hardcore ? base - HARDCORE_CONSULT : base;
 }
+
+/**
+ * A director's own field: `stepOff`, where he steps off to as a phase starts
+ * (chosen once; null: nowhere to go).
+ * @typedef {Thing & {stepOff?: number | null}} Director
+ */
 
 /** @param {Thing} t */
 const isRiser = (t) => t.kind === 'lift' && t.variant === 'riser';
@@ -275,13 +283,40 @@ export function spotNear(s, b, x, from, hero = false, half = BODY) {
   const [x0, x1] = arenaFloor(s, b);
   const floor = b.y0 ?? b.y;
   const inward = x <= (x0 + x1) / 2 ? 1 : -1;
+  // Both sides of x at each distance, inward first: no array per distance (called every step).
   for (let d = 0; d <= x1 - x0; d += 0.5)
-    for (const sx of d ? [x + inward * d, x - inward * d] : [x]) {
+    for (let side = 0; side < (d ? 2 : 1); side++) {
+      const sx = side ? x - inward * d : x + inward * d;
       if (sx - BODY < x0 || sx + BODY > x1) continue;
       if (!roomAt(s, sx, floor, HEADROOM, half)) continue;
       if (from === undefined || walkable(s, from, sx, floor, hero)) return sx;
     }
   return undefined;
+}
+
+/**
+ * Where a director steps off to when the new risers come in where he stands:
+ * the nearest spot he can walk to, else (from under a riser, where he stoops)
+ * the nearest one he reaches without walking into the hero.
+ * @param {Sim} s @param {Thing} b @param {number} floor
+ * @returns {number | undefined}
+ */
+function stepOffSpot(s, b, floor) {
+  const near = spotNear(s, b, b.x, b.x, true);
+  if (near !== undefined) return near;
+  const [x0, x1] = arenaFloor(s, b);
+  const h = s.hero;
+  const hx = h.x + HERO.w / 2;
+  const low = h.state !== 'dead' && h.y < floor + bossHeight(s);
+  const inward = b.x <= (x0 + x1) / 2 ? 1 : -1;
+  for (let d = 0.5; d <= x1 - x0; d += 0.5)
+    for (let side = 0; side < 2; side++) {
+      const sx = side ? b.x - inward * d : b.x + inward * d;
+      if (sx - BODY < x0 || sx + BODY > x1 || !roomAt(s, sx, floor, HEADROOM)) continue;
+      // Contact is 0.6 from his centre: keep clear of the hero all the way there.
+      if (!low || hx <= Math.min(b.x, sx) - TOUCH || hx >= Math.max(b.x, sx) + TOUCH) return sx;
+    }
+  return spotNear(s, b, b.x);
 }
 
 /** Where Julien's failover takes him: the free spot nearest the far side. @param {Sim} s @param {Thing} b */
@@ -448,21 +483,22 @@ function heroOn(s, t, floor) {
 /**
  * Moves the risers: in until they settle (a truss waits above the hero's head,
  * a rack lifts him), out once the director is convinced and nobody stands on them.
- * @param {Sim} s @param {number} floor
+ * @param {Sim} s @param {Thing} boss @param {number} floor
  */
-function stepRisers(s, floor) {
+function stepRisers(s, boss, floor) {
   const top = floor + 1;
   for (const t of s.things) {
     if (!isRiser(t) || !t.alive) continue;
     const up = (t.dir ?? 1) > 0;
     let y = t.y;
     if (t.state === 'moving') {
-      // Never up through the director: it waits under him while he steps off.
-      const boss = s.things.find((k) => k.kind === 'boss');
-      const under = boss !== undefined && boss.x + BODY > t.x && boss.x - BODY < t.x + (t.w ?? 2);
+      // Never up through the director: a rack waits under him while he steps off.
+      const under = boss.x + BODY > t.x && boss.x - BODY < t.x + (t.w ?? 2);
       if (up) y = under ? y : Math.min(top, y + RISE * DT);
       else {
         y = Math.max(top, y - DROP * DT);
+        // Nor down on him: it waits over his head while he steps off.
+        if (under) y = Math.max(y, Math.min(t.y, boss.y + bossHeight(s) + 1.02));
         const h = s.hero;
         // Never down on the hero: it waits just above his head.
         if (h.x + HERO.w > t.x && h.x < t.x + (t.w ?? 2) && h.y < t.y - 0.5)
@@ -731,8 +767,11 @@ export function stepBoss(s, b) {
       break;
     case 'phase': {
       // The new risers come in where he stands? He steps off them first.
+      // Where to is chosen once, on the first step he needs it (not a search every step).
       const clear = roomAt(s, b.x, floor, PASS);
-      const to = clear ? b.x : (spotNear(s, b, b.x, b.x, true) ?? spotNear(s, b, b.x));
+      const d0 = /** @type {Director} */ (b);
+      if (!clear && d0.stepOff === undefined) d0.stepOff = stepOffSpot(s, b, floor) ?? null;
+      const to = clear ? b.x : (d0.stepOff ?? undefined);
       if (to !== undefined && Math.abs(to - b.x) > 0.01) {
         const d = to - b.x;
         b.vx = Math.sign(d) * WALK;
@@ -740,6 +779,7 @@ export function stepBoss(s, b) {
       } else b.vx = 0;
       if (b.t > 1.8) {
         b.step = -1;
+        d0.stepOff = undefined;
         nextAttack(s, b);
       }
       break;
@@ -755,7 +795,7 @@ export function stepBoss(s, b) {
     default:
       break;
   }
-  stepRisers(s, floor);
+  stepRisers(s, b, floor);
   // Walking into a director pushes you back.
   const busy = b.state === 'idle' || b.state === 'convinced' || b.state === 'sign';
   if (!busy && hero.state !== 'dead' && Math.abs(hx - b.x) < 0.6 && hero.y < b.y + bossHeight(s)) {
@@ -878,6 +918,7 @@ export function hitBoss(s, b) {
     // A new phase (Rodolphe's third one is his grand finale).
     b.phase = (b.phase ?? 1) + 1;
     b.state = 'phase';
+    /** @type {Director} */ (b).stepOff = undefined;
     b.t = 0;
     b.vx = 0;
     s.things = s.things.filter((k) => !BOSS_DEBRIS.has(k.kind));
@@ -905,5 +946,6 @@ export function resetBoss(s, b) {
     phase: 1,
     step: -1,
     variant: undefined,
+    stepOff: undefined,
   });
 }
