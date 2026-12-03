@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DynamicResolution } from '../src/app/staging.js';
+import { readFileSync } from 'node:fs';
+import { DynamicResolution, SIM_DT_MAX, frameSeconds } from '../src/app/staging.js';
 
 /**
  * Runs `seconds` of frames at `fps` and returns the render scale reached.
@@ -41,5 +42,25 @@ describe('DynamicResolution', () => {
     expect(r.scale).toBeLessThan(1);
     scaleAfter(60, 120, d, r);
     expect(r.scale).toBe(1);
+  });
+
+  it('feeds the unclamped frame time from main (PF-1)', () => {
+    // main.js: the scale reads the real frame time, the simulation a step capped at SIM_DT_MAX.
+    const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+    expect(main).toMatch(/const raw = frameSeconds\(now, last\);/);
+    expect(main).toMatch(/resolution\.update\(raw, renderer\)/);
+    expect(main).not.toMatch(/resolution\.update\(dt,/);
+    // The same pipeline on a device stuck at 3 fps: lowered within 3 real seconds.
+    const d = new DynamicResolution();
+    const r = { scale: 1 };
+    let last = 0;
+    for (let now = 1000 / 3; now <= 3000; now += 1000 / 3) {
+      const raw = frameSeconds(now, last);
+      expect(Math.min(SIM_DT_MAX, raw)).toBe(SIM_DT_MAX);
+      last = now;
+      d.update(raw, r);
+    }
+    expect(r.scale).toBeLessThan(1);
+    expect(frameSeconds(5, 10)).toBe(0);
   });
 });

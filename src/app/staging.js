@@ -731,6 +731,19 @@ export class PrimoCue {
 /** The game's PRIMO cue (read by the drawing for its ring). */
 export const primoCue = new PrimoCue();
 
+/** The simulation never steps more than this at once (a long frame is cut short). */
+export const SIM_DT_MAX = 0.1;
+
+/**
+ * Real seconds between two animation frames, never negative (rAF timestamps can
+ * precede the last one on the first frame). Feed this, not the simulation step
+ * capped at `SIM_DT_MAX`, to `DynamicResolution` (PF-1).
+ * @param {number} now @param {number} last
+ */
+export function frameSeconds(now, last) {
+  return Math.max(0, (now - last) / 1000);
+}
+
 /** Drops the render scale when frames run long, raises it back when there is headroom. */
 export class DynamicResolution {
   constructor() {

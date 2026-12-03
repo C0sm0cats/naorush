@@ -24,8 +24,10 @@ import { load, loadCount, store } from './app/storage.js';
 import {
   DynamicResolution,
   PRIMO_PROMPT,
+  SIM_DT_MAX,
   bossLighting,
   fightFocus,
+  frameSeconds,
   primoCue,
 } from './app/staging.js';
 import { findSpot, heroRegion, title } from './app/title.js';
@@ -1136,11 +1138,12 @@ addEventListener('keydown', (e) =>
 
 /** @param {number} now */
 function frame(now) {
-  // rAF timestamps can precede `last` on the first frame: never step backwards.
-  const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
+  // The render scale reads the real frame time; the simulation steps at most SIM_DT_MAX.
+  const raw = frameSeconds(now, last);
+  const dt = Math.min(SIM_DT_MAX, raw);
   last = now;
   const t = now / 1000;
-  resolution.update(dt, renderer);
+  resolution.update(raw, renderer);
   input.pollGamepad();
 
   if (screen === 'play') {
