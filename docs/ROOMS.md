@@ -16,7 +16,7 @@ Le tutoriel : chaque danger de base apparaît seul, avec sa bulle d’aide.
 - **Courbe** (dangers par salle) : 0 · 2 · 2 · 1 · 2 · 1 · 1 · 2 · 3 · 1 · 1, moyenne 1,45. Montée douce, sommet aux Sprinklers, repos aux Ascenseurs.
 - **Moment mémorable** : la Gaine technique, trois monte-charges à contretemps au-dessus d’une fosse de câbles.
 - **Gag propre** : le Directeur de Projets a oublié son badge sur son bureau et entre avec un badge visiteur ; affiches « covoiturage » et « note de frais » au mur. ⚠️ Aucun gag de décor (le parking n’a pas d’objet-gag, `planJokes` ne couvre pas l’ambiance `dawn`).
-- **Temps le plus rapide** : Kévin 48,4 s · Charline 40,1 s.
+- **Temps le plus rapide** : Kévin 45 s · Charline 39,7 s.
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ Le tutoriel : chaque danger de base apparaît seul, avec sa bulle d’aide.
 | 2 | Places visiteurs | Les voitures servent de marches au-dessus des câbles | L’aspirateur fait tremplin (bulle) | Fosse de câbles entre deux voitures | Le tremplin mène aux tickets du haut | Après la fosse | — |
 | 3 | Monte-charge | Le premier ascenseur | Monter sur le monte-charge (bulle) | Rien de dangereux | Une flaque en haut du bloc (sol glissant, sans danger autour) | Toute la salle, badge x 72 en haut du bloc | — |
 | 4 | Passerelle | Une passerelle à trous au-dessus d’une longue fosse de câbles | — | Collègue au départ, puis sauts entre petites plates-formes | — | Le bloc du départ, avant le collègue | — |
-| 5 | Gaine technique | Trois monte-charges à contretemps | — | Passer de l’un à l’autre au-dessus des câbles | Les nacelles se croisent | Badge x 95, six cases avant la fosse | — |
+| 5 | Gaine technique | Trois monte-charges à contretemps | — | Passer de l’un à l’autre au-dessus des câbles, une case entre deux nacelles (la première et la dernière accostent les blocs) | Les nacelles se croisent | Badge x 95, huit cases avant la fosse | — |
 | 6 | Bornes de recharge | Monter sur le quai de recharge | — | Aspirateur enfermé : tremplin vers le bloc de 3 cases (ou accroche) | — | Avant le quai | — |
 | 7 | Rampe d’accès | Une rampe en escalier, un stagiaire en haut | — | Stagiaire qui fonce, puis fosse de câbles | ⚠️ Premier stagiaire, sans bulle (elle n’arrive qu’en LCP7, salle 2) | — | — |
 | 8 | Sprinklers | Un couloir de trois douches | Sprinkler : il goutte, puis il arrose (bulle) | Passer entre deux douches | Les tickets sont sous les sprinklers | Avant le premier | — |
@@ -39,7 +39,7 @@ Le bureau : les pièges d’Open space (fauteuils, tiroirs, trappes, imprimantes
 - **Courbe** : 1 · 3 · 1 · 3 · 2 · 4 · 4 · 6 · 4 · 3 · 0 · 2, moyenne 2,75. Deux vagues (salles 1–3, puis 5–9) séparées par la salle de réunion, repos à la Cafétéria avant l’Espace Business.
 - **Moment mémorable** : le Coin imprimantes, où les places pour le concert de Céline Dion attendent sur une étagère entre deux imprimantes (trophée « Pour Céline »).
 - **Gag propre** : l’affiche du concert de Céline Dion et la réplique « Si c’est pour Céline Dion, on va faire le maximum ! » ; le tableau « Congés » du Directeur de Projets dans la première salle.
-- **Temps le plus rapide** : Kévin 54,4 s · Charline 46,4 s.
+- **Temps le plus rapide** : Kévin 60,1 s · Charline 43,5 s.
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -63,7 +63,7 @@ La salle serveurs, de nuit : nacelles au-dessus des câbles, faux plancher piég
 - **Courbe** : 0 · 3 · 3 · 4 · 6 · 6 · 4 · 3 · 2 · combat, moyenne 3,44. Montée jusqu’au double sommet Supervision–Faux plancher, redescente vers le sas, puis le duel.
 - **Moment mémorable** : le duel avec Julien, Directeur Technologies & Services Pays de la Loire, dans son bureau.
 - **Gag propre** : le mur de supervision PRIMO (objet-gag de l’ambiance `night`) ; « nos comptes rendus sont en haute disponibilité ».
-- **Temps le plus rapide** : Kévin 117 s · Charline 107,4 s (trajet + combat parfait + sortie).
+- **Temps le plus rapide** : Kévin 114,1 s · Charline 107,5 s (trajet + combat parfait + sortie).
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -73,7 +73,7 @@ La salle serveurs, de nuit : nacelles au-dessus des câbles, faux plancher piég
 | 3 | Allée froide | Sauter de baie en baie | — | Fosses de câbles sous deux sprinklers | — | Sur les baies | — |
 | 4 | Supervision | La salle de supervision, la plus chargée | — | Collègue, tiroir, sprinkler, trappe cachée au-dessus des câbles | ⚠️ Première visio du jeu, au milieu de six dangers, sans bulle ni démonstration | — | Charline : sur la passerelle de supervision (x 90, y 8) |
 | 5 | Faux plancher | Le sol ment | — | Deux rangées de trappes cachées au-dessus des câbles, sprinkler, dalle de plafond | Les trappes ne se voient pas | Badge x 102 | — |
-| 6 | Salle des onduleurs | Les tiroirs au bord des fosses | — | Sauter une fosse de câbles quand le tiroir est rentré (×2) | — | Entre les deux fosses | — |
+| 6 | Salle des onduleurs | Les tiroirs au bord des fosses | — | Le tiroir repousse vers une fosse de câbles, deux cases plus loin (×2) | — | Entre les deux fosses | — |
 | 7 | Salle de refroidissement | Le grand bloc de baies sous deux douches | — | Sprinklers sur le bloc, fosse de câbles profonde | — | Ramette au début | — |
 | 8 | Sas de sécurité | Le lecteur de badge sous une dalle de plafond | — | Dalle de plafond, stagiaire dans le sas | La porte s’ouvre sur l’arène | Badge x 163, café | — |
 | 9 | Bureau de Julien | Le duel | Lecture des attaques télégraphiées | Combat de boss | La grille se ferme | Après la signature | — |
@@ -87,7 +87,7 @@ Le siège régional : visios, vidéoprojecteurs et la vanne qui coupe les sprink
 - **Courbe** : 1 · 5 · 3 · 7 · 1 · 1 · 2 · 0 · 6 · 7 · 2, moyenne 3,18. Deux sommets (Grande salle, puis Reprographie–Archives) séparés par une longue respiration (Amphi, Régie, Espace café VIP).
 - **Moment mémorable** : la Grande salle du COPIL, une table de 14 cases balayée par deux vidéoprojecteurs.
 - **Gag propre** : la feuille de route en post-it et le coin café (objets-gags de l’ambiance `corporate`) ; le CR validé attend pile sous un sprinkler.
-- **Temps le plus rapide** : Kévin 51,2 s · Charline 45 s.
+- **Temps le plus rapide** : Kévin 56 s · Charline 44,2 s.
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -97,7 +97,7 @@ Le siège régional : visios, vidéoprojecteurs et la vanne qui coupe les sprink
 | 3 | Grande salle du COPIL | La table balayée par les slides | Vidéoprojecteur (bulle) | Deux vidéoprojecteurs, stagiaire sur la table, dalles de plafond, trappe au-dessus des câbles | La trappe au bout de la table | Badge x 61 | — |
 | 4 | Amphi des KPI | Les gradins sous un vidéoprojecteur | — | Slides en cloche dans l’escalier | — | Haut des gradins | — |
 | 5 | Régie | La vanne qui coupe tous les sprinklers | La vanne (bulle) | Sprinkler au-dessus de la vanne | Toute l’étape s’arrête d’arroser | Badge x 117 | Kévin : niche sous la régie (x 111), avec un café |
-| 6 | Ascenseur de direction | Deux nacelles et une visio entre elles | — | Nacelles au-dessus des câbles, invitations sur la plate-forme | — | — | — |
+| 6 | Ascenseur de direction | Deux nacelles et une visio entre elles | — | Nacelles au-dessus des câbles, une case de vide à chaque passage (la première monte d’un puits sans câbles), invitations sur la plate-forme | — | — | — |
 | 7 | Espace café VIP | La pause café | — | Rien | — | Toute la salle, badge x 141, café | — |
 | 8 | Reprographie | La salle des copies | — | Trois sprinklers, fauteuil, imprimante, fosse de câbles | Les ramettes font un mur | — | — |
 | 9 | Archives de direction | Le sol ment, le plafond aussi | — | Classeurs qui tombent, deux rangées de trappes au-dessus des câbles | — | — | — |
@@ -112,7 +112,7 @@ La finale de l’histoire, à ciel ouvert : trous dans la toiture, nacelles au-d
 - **Courbe** : 1 · 2 · 3 · 3 · 3 · 7 · 4 · 4 · 4 · 2 · 2 · combat, moyenne 3,18 (2,00 avant la refonte de décembre 2026). Montée par paliers jusqu’au Toit végétalisé, trois salles soutenues, l’Héliport, puis le repos de la Terrasse VIP avant le duel.
 - **Moment mémorable** : la traversée du grand vide en nacelles à contretemps (Terrasse haute → Allée des parasols), puis l’Héliport.
 - **Gag propre** : le food truck garé au bord du toit (objet-gag de l’ambiance `dusk`), la flaque de champagne de la Terrasse VIP, et « buffet pour tout le monde ! ».
-- **Temps le plus rapide** : Kévin 122,3 s · Charline 112,4 s (trajet + combat parfait + sortie).
+- **Temps le plus rapide** : Kévin 123,4 s · Charline 113 s (trajet + combat parfait + sortie).
 - **Combinaisons propres au toit** : tranchée de câbles entre deux clims (2), trappe cachée au bord d’un trou (2), îlot qui cède sous l’arrosage (6), câbles puis passerelle fragile sous un fauteuil (7), deux îlots fragiles sous les invitations (8), passerelle fragile puis réception au-delà des câbles (9), flaque de champagne devant un invité au téléphone (10).
 - **Arrivées sûres** : au moins une seconde de course libre après chaque badge (`tests/level.test.js::leaves a second of free running after every badge`) ; aucun câble là où une nacelle arrive en haut (`::never lands a hero stepping off a lift top onto a danger`, toutes les étapes).
 
@@ -138,7 +138,7 @@ Le plateau de l’intercontrat : étagères à escalader, ascenseurs et tickets 
 - **Courbe** : 1 · 2 · 2 · 5 · 1 · 2 · 3 · 2 · 1 · 2 · 1 · 1, moyenne 1,92. ⚠️ Plate après le Plateau des consultants : aucune alternance nette tension/repos.
 - **Moment mémorable** : l’Escalier des étagères, trois ascenseurs vers le café tout en haut.
 - **Gag propre** : « des étagères à escalader… on appelle ça de la montée en compétences ». ⚠️ Aucun objet-gag de décor (`planJokes` ne couvre pas l’ambiance `idle`).
-- **Temps le plus rapide** : Kévin 53,1 s · Charline 43,2 s.
+- **Temps le plus rapide** : Kévin 54,8 s · Charline 40,2 s.
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -162,7 +162,7 @@ Un aller-retour : le badge de la cafét’ est au fond, la sortie au milieu, et 
 - **Courbe** : 1 · 2 · 2 · 2 · 4 · 0 · 2 · 3, moyenne 2,00 ; puis tout le retour avec les bonbonnes aux trousses.
 - **Moment mémorable** : la course du retour, les bonbonnes d’eau derrière soi.
 - **Gag propre** : « Les bonbonnes, pour le service technique » ; la file du micro-ondes.
-- **Temps le plus rapide** : Kévin 54,4 s · Charline 48,4 s.
+- **Temps le plus rapide** : Kévin 54,3 s · Charline 49,4 s.
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -179,10 +179,10 @@ Un aller-retour : le badge de la cafét’ est au fond, la sortie au milieu, et 
 
 Le centre des congrès : gradins, scène, régie et cocktail.
 
-- **Courbe** : 1 · 3 · 2 · 8 · 3 · 6 · 3 · 6 · 4 · 3 · 1 · 2 · 4, moyenne 3,54. ⚠️ Pic à 8 sous le vidéoprojecteur, plus du double de la moyenne.
+- **Courbe** : 1 · 3 · 2 · 8 · 3 · 4 · 3 · 6 · 4 · 3 · 1 · 2 · 4, moyenne 3,38. ⚠️ Pic à 8 sous le vidéoprojecteur, plus du double de la moyenne.
 - **Moment mémorable** : la sortie en haut des gradins de la photo de groupe.
 - **Gag propre** : le photomaton (objet-gag de l’ambiance `event`) ; « les petits-fours n’attendront pas le prochain COPIL ».
-- **Temps le plus rapide** : Kévin 52,5 s · Charline 43,4 s.
+- **Temps le plus rapide** : Kévin 51,9 s · Charline 46,8 s.
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -191,8 +191,8 @@ Le centre des congrès : gradins, scène, régie et cocktail.
 | 2 | Passerelle lumière | Trois petites passerelles au-dessus des câbles | — | Sauts, dalle de plafond | — | Badge x 41 | — |
 | 3 | Sous le vidéoprojecteur | La scène de la keynote | — | Vidéoprojecteur, stagiaire, visio, deux sprinklers, dalle de plafond, trappe | — | Badge x 63 | — |
 | 4 | Coulisses | La vanne des coulisses | Vanne (rappel) | Fauteuil, tiroir, sprinkler | — | Badge x 90 | Charline : rebord des coulisses (x 86, y 8) |
-| 5 | Loges | Deux stagiaires entre les trappes | — | Trappes au-dessus des câbles, stagiaires | — | Étagères des loges | — |
-| 6 | Scène | Trois nacelles au-dessus des câbles, un vidéoprojecteur | — | Nacelles à contretemps, slides, dalle de plafond | — | — | — |
+| 5 | Loges | Deux stagiaires entre les trappes | — | Trappes cachées (chute d’une case), stagiaires qui foncent | — | Étagères des loges | — |
+| 6 | Scène | Trois nacelles au-dessus des câbles, un vidéoprojecteur | — | Trois nacelles côte à côte à contretemps, qui accostent les deux quais ; slides, dalle de plafond au-dessus du quai | — | Le quai avant les nacelles | — |
 | 7 | Régie son | Deux ponts de dalles sous le plafond qui tombe | — | Dalles mortelles, dalles de plafond | — | — | — |
 | 8 | Cocktail | Le badge séminaire au bar | — | Imprimante, visio, deux sprinklers | Le badge est sous un sprinkler | Nacelle | Kévin : niche du bar (x 172), avec un café |
 | 9 | Ateliers | Tables d’atelier et deux vidéoprojecteurs | — | Slides en cloche, sprinkler | — | — | — |

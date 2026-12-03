@@ -4,6 +4,7 @@ import { CAMPAIGN, LEVELS, ROOM_W } from '../src/data/levels/index.js';
 import { LCP7 } from '../src/data/levels/lcp7.js';
 import { HERO, TILE, createSim, setHardcore, step, tileAt } from '../src/game/sim.js';
 import { solve } from '../src/game/solver.js';
+import { bot, slicePlan } from './kit/bot.js';
 
 const HEROES = /** @type {const} */ (['kevin', 'charline']);
 
@@ -304,6 +305,82 @@ describe('the story’s difficulty curve', () => {
     expect(density.rooftop).toBeGreaterThanOrEqual(density.copil - 1e-9);
     expect(density.rooftop).toBeGreaterThanOrEqual(density.ts * 0.9);
   });
+});
+
+/**
+ * DF-13: a room is a peak of a death map only above twice the stage's mean and at one
+ * death per run or more, over three runs at least (below that, it is noise).
+ * @param {number[]} deaths Deaths in each room, all runs together. @param {number} runs
+ */
+function peakRooms(deaths, runs) {
+  if (runs < 3) return [];
+  const mean = deaths.reduce((a, b) => a + b, 0) / deaths.length;
+  return deaths.flatMap((d, room) => (d > 2 * mean && d / runs >= 1 ? [room] : []));
+}
+
+/**
+ * The imperfect bot's deaths per run on a story stage, both heroes, room by room as
+ * `node scripts/kit.js deaths --slice` plays it (same plan, options and seeds), the
+ * duel left out (DF-12: the bot's fight budget is a known limit).
+ * @param {import('../src/data/levels/index.js').Level} level @param {number} seeds
+ */
+function botDeathsPerRun(level, seeds) {
+  let deaths = 0;
+  for (const hero of HEROES) {
+    const start = createSim(level, hero);
+    const plan = solve(start, { maxNodes: level.boss ? 500000 : 200000 });
+    expect(plan.won, `${level.id}, ${hero}`).toBe(true);
+    const arena = level.boss ? Math.floor(level.boss.arena[0] / ROOM_W) : Infinity;
+    const slices = slicePlan(start, plan.inputs).filter((sl) => sl.room < arena);
+    for (let k = 0; k < seeds; k++)
+      for (const sl of slices) {
+        const s = structuredClone(sl.start);
+        const before = s.deaths;
+        const r = bot(s, {
+          reaction: 0.12,
+          jitter: 2,
+          maxNodes: 60000,
+          searchBudget: 150000,
+          maxRetries: 8,
+          seed: 1 + k * 1000 + sl.room,
+          maxTime: 120,
+          plan: sl.inputs,
+          goal: sl.goal,
+        });
+        deaths += r.deaths - before;
+      }
+  }
+  return deaths / (seeds * HEROES.length);
+}
+
+describe('death maps', () => {
+  it('calls a peak only above twice the mean and one death per run', () => {
+    // LCP7 for Charline at the 12th round: 4 deaths in 3 runs, no room at one a run.
+    expect(peakRooms([0, 1, 0, 2, 0, 0, 1, 0, 0, 0, 0, 0], 3)).toEqual([]);
+    // The T&S cable pit at the 13th round: 30 deaths in 2 runs, but two runs prove nothing.
+    expect(peakRooms([0, 30, 0, 1, 0, 0, 0, 0, 0, 0], 2)).toEqual([]);
+    expect(peakRooms([0, 30, 0, 1, 0, 0, 0, 0, 0, 0], 3)).toEqual([1]);
+    // Twice the mean is not enough at a death every other run…
+    expect(peakRooms([0, 0, 0, 0, 0, 2, 0, 0, 0, 0], 4)).toEqual([]);
+    // …nor one death a run in a stage where every room kills as much.
+    expect(peakRooms([3, 3, 3, 4, 3], 3)).toEqual([]);
+  });
+
+  // DF-12, slow (the roof alone takes half an hour): NAO_CURVE=1 npx vitest run tests/level.test.js -t curve
+  it.runIf(Boolean(process.env.NAO_CURVE))(
+    'keeps the story’s curve progressive: the bot’s deaths per run never fall by more than 30 % from one stage to the next',
+    () => {
+      const story = LEVELS.slice(0, CAMPAIGN);
+      // Under a death per run, the difference is noise (DF-13): count it as one.
+      const curve = story.map((level) => Math.max(1, botDeathsPerRun(level, 3)));
+      for (let i = 1; i < curve.length; i++)
+        expect(
+          curve[i],
+          `${story[i - 1].id} → ${story[i].id}: ${curve.join(' · ')}`,
+        ).toBeGreaterThanOrEqual(curve[i - 1] * 0.7);
+    },
+    4 * 3600_000,
+  );
 });
 
 describe('every stage', () => {
