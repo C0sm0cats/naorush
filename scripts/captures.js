@@ -213,6 +213,17 @@ for (const deviceId of deviceIds) {
           return w > 0 && Math.abs(px) <= 1 && Math.abs(py) <= 1;
         };
         const h = s.hero;
+        // Feet, middle and head of the hero (0.62 × 1.62): visible when the middle is.
+        const marks = [0.1, 0.8, 1.5].map((dy) => seen(h.x + 0.31, h.y + dy));
+        // Where the camera looks: says why a hero is off the frame (it trails behind).
+        const cam = `caméra ${n.camera.x.toFixed(1)},${n.camera.y.toFixed(1)}`;
+        const hero = marks[1]
+          ? marks.every(Boolean)
+            ? 'visible'
+            : 'visible en partie'
+          : marks.some(Boolean)
+            ? 'au bord du cadre'
+            : 'HORS CHAMP';
         /** @type {Record<string, number>} */
         const kinds = {};
         for (const t of s.things)
@@ -226,8 +237,9 @@ for (const deviceId of deviceIds) {
         const boss = s.things.find((/** @type {any} */ t) => t.kind === 'boss');
         const parts = [
           `écran ${n.screen}`,
-          `héros ${seen(h.x + 0.3, h.y + 0.9) ? 'visible' : 'HORS CHAMP'} (${h.state}, x ${h.x.toFixed(1)} y ${h.y.toFixed(1)}${h.invuln > 0 ? ', clignote' : ''})`,
+          `héros ${hero} (${h.state}, x ${h.x.toFixed(1)} y ${h.y.toFixed(1)}${h.invuln > 0 ? ', clignote' : ''})`,
           `salle « ${/** @type {string[]} */ (rooms)[Math.floor(h.x / 20)] ?? '?'} »`,
+          cam,
         ];
         if (boss && s.bossActive)
           parts.push(
@@ -270,8 +282,10 @@ for (const deviceId of deviceIds) {
   const shot = async (what, prepare, describe) => {
     try {
       await prepare();
-      const sees = await describe().catch((e) => `(description impossible : ${e.message})`);
+      // Described right before the capture, once the screen's animations are over, so the
+      // index says what the image shows (ST-3: it used to be read up to 5 s earlier).
       await animationsDone();
+      const sees = await describe().catch((e) => `(description impossible : ${e.message})`);
       await page.screenshot({ path: join(out, what.file), type: 'jpeg', quality: 70 });
       record({ ...what, device: deviceId, sees, ok: true });
       log(`${what.file}`);
@@ -280,6 +294,9 @@ for (const deviceId of deviceIds) {
       const message = /** @type {Error} */ (e).message.split('\n')[0];
       record({ ...what, device: deviceId, sees: `ÉCHEC : ${message}`, ok: false });
       log(`FAILED ${what.file}: ${message}`);
+    } finally {
+      // A room capture holds the simulation still (see below): let it run again.
+      await nao(`if (n?.dev) n.dev.hold = false;`).catch(() => {});
     }
   };
   /**
@@ -344,6 +361,7 @@ for (const deviceId of deviceIds) {
   /** @param {number} x @param {number} y @param {number} [facing] */
   const teleport = (x, y, facing = 1) =>
     nao(`n.sim.assist = true;
+      n.dev.hold = false;
       Object.assign(n.sim.hero, { x: ${x}, y: ${y}, vx: 0, vy: 0, facing: ${facing},
         state: 'air', invuln: 0 });`);
   /**
@@ -551,19 +569,36 @@ for (const deviceId of deviceIds) {
             for (const spot of spots) {
               await teleport(spot.x, spot.y);
               await wait(1500);
-              if (await settle(spot === spots[0] ? 40000 : 25000)) return wait(800);
+              if (await settle(spot === spots[0] ? 40000 : 25000)) break;
             }
-            // Never calm (a printer or a loose floor nearby): at least catch him unblinking.
-            await page
-              .waitForFunction(
-                () => {
-                  const n = /** @type {any} */ (globalThis).__nao;
-                  return n.screen === 'play' && n.sim.hero.invuln <= 0;
-                },
-                null,
-                { timeout: 20000, polling: 50 },
-              )
-              .catch(() => {});
+            // ST-3: held still, unblinking, from here to the capture: no blow can come
+            // between the description and the image, and the hero is always drawn.
+            await nao(`n.sim.hero.invuln = 0; n.dev.hold = true;`);
+            // The camera still moves under the hold: wait until it rests (on a slow
+            // machine it trails the hero for seconds, and the index then disagreed with
+            // the image).
+            /** @type {number[] | null} */
+            let was = null;
+            for (let end = Date.now() + 30000; Date.now() < end;) {
+              // Two frames apart, however slow the frames come.
+              const now = await page.evaluate(
+                () =>
+                  /** @type {Promise<number[]>} */ (
+                    new Promise((done) =>
+                      requestAnimationFrame(() =>
+                        requestAnimationFrame(() => {
+                          const c = /** @type {any} */ (globalThis).__nao.camera;
+                          done([c.x, c.y, c.dist]);
+                        }),
+                      ),
+                    )
+                  ),
+              );
+              if (was && now.every((v, i) => Math.abs(v - /** @type {number[]} */ (was)[i]) < 0.01))
+                break;
+              was = now;
+              await wait(200);
+            }
           },
           async () => `${heroName} · ${await scene()}`,
         );

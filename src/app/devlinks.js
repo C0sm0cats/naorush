@@ -33,6 +33,8 @@ import { TILE, step, tileAt } from '../game/sim.js';
  * @property {{state: () => Input}} input
  * @property {{snap: (x: number, y: number) => void}} camera
  * @property {(i: number) => void} stage Starts a stage (title card, dialogue, play).
+ * @property {number} [stageIndex] The stage being played, however it was started (the
+ *   menu's Play, Continue, Next or a chapter): what `link()` names.
  * @property {(hero: HeroId) => void} setHero Picks the hero for the next stage.
  * @property {(e: SimEvent) => void} onEvent The game's own event handler (sounds, HUD…).
  * @property {{hold: boolean}} dev The main loop steps nothing while `hold` is set.
@@ -262,13 +264,15 @@ export function installDevLinks(nao, search) {
     for (const e of events) nao.onEvent(e);
   };
   const snap = () => nao.camera.snap(nao.sim.hero.x, nao.sim.hero.y + 1);
-  // Remembers the stage started last, for `link()`.
+  // The stage started last through the hook, for `link()` when the game does not say
+  // which one it plays (`stageIndex`): the menu starts stages without the hook (RV-10).
   let stage = 0;
   const start = nao.stage;
   nao.stage = (i) => {
     stage = i;
     start(i);
   };
+  const playing = () => (Number.isInteger(nao.stageIndex) ? Number(nao.stageIndex) : stage);
   Object.assign(nao, {
     /** Holds the simulation still (`false` lets it run again). @param {boolean} [on] */
     freeze: (on = true) => {
@@ -303,6 +307,7 @@ export function installDevLinks(nao, search) {
     /** The direct link to where the hero stands now. */
     link: () => {
       const s = nao.sim;
+      const stage = playing();
       const b = s.bossActive && !s.bossDone ? s.things.find((t) => t.kind === 'boss') : undefined;
       return b
         ? devLink({ stage, hero: s.heroId, boss: b.phase ?? 1, freeze: true })

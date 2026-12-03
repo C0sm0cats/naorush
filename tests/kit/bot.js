@@ -37,6 +37,8 @@ import { IDLE, journal, roomOf } from './index.js';
  *   no search starts past it and the run stops with the status `time`. It makes a run
  *   depend on the machine; the budgets above are what keep runs reproducible.
  * @property {Input[]} [plan] A known winning input list from this start (skips the first search).
+ * @property {(s: Sim) => void} [onStep] Called after every step of the run (the witness of
+ *   `./witness.js` follows the run with it); the searches' own steps are not reported.
  * @property {{x: number, y: number, done: (s: Sim) => boolean}} [goal] A stretch of the
  *   stage instead of all of it: the run is won once `done` (the solver's `goal`, for
  *   every full plan; a `plan` given has to reach it).
@@ -175,6 +177,13 @@ export function bot(s, o = {}) {
   /** Out of game time, or past the safety net in real time. */
   const late = () => s.time >= maxTime || performance.now() > deadline;
   const log = journal();
+  const onStep = o.onStep;
+  /** One step of the run itself, journaled and reported. @param {Input} input */
+  const advance = (input) => {
+    step(s, input);
+    log.note(s);
+    onStep?.(s);
+  };
   let repairs = 0;
   let replans = 0;
   let explored = 0;
@@ -187,8 +196,7 @@ export function bot(s, o = {}) {
   /** @param {number} n */
   const play = (n, /** @type {Input} */ input) => {
     for (let k = 0; k < n && !won() && s.hero.state !== 'dead' && s.time < maxTime; k++) {
-      step(s, input);
-      log.note(s);
+      advance(input);
       if (goal?.done(s)) reached = true;
     }
   };
@@ -358,10 +366,7 @@ export function bot(s, o = {}) {
    * @param {{x: number, y: number}} at That spot.
    */
   const recover = (failures, at) => {
-    for (let k = 0; k < 120 && s.hero.state === 'air'; k++) {
-      step(s, IDLE);
-      log.note(s);
-    }
+    for (let k = 0; k < 120 && s.hero.state === 'air'; k++) advance(IDLE);
     if (failures > 2 && !won() && !isDead(s) && (bypass(at) || replan())) return true;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (won() || s.hero.state === 'dead' || s.time >= maxTime) return true;
@@ -381,10 +386,7 @@ export function bot(s, o = {}) {
       const at = { x: s.hero.x, y: s.hero.y };
       const n = failAt(at, true);
       // Back at the badge, then back onto the path.
-      while (s.hero.state === 'dead') {
-        step(s, IDLE);
-        log.note(s);
-      }
+      while (s.hero.state === 'dead') advance(IDLE);
       if (n > maxRetries) {
         status = 'loop';
         break;
@@ -445,4 +447,50 @@ export function bot(s, o = {}) {
     explored,
     log: log.entries,
   };
+}
+
+/**
+ * @typedef {Object} Slice A stretch of a known winning plan, room by room (DF-11).
+ * @property {number} room Room where the stretch starts.
+ * @property {Sim} start The simulation there, as the plan left it.
+ * @property {Input[]} inputs The plan's inputs from there to the next room.
+ * @property {{x: number, y: number, done: (s: Sim) => boolean}} goal Standing in the next
+ *   room (the last stretch: the exit).
+ */
+
+/**
+ * Cuts a winning plan into stretches, one per room: each starts where the plan first
+ * stands in a new room and ends where it first stands in the next one. A bot run on a
+ * stretch searches only as far as its end, so a long stage costs the sum of short
+ * searches instead of whole-stage plans (the roof: DF-11), and the stretches can be
+ * played apart. The plan is played once, perfectly.
+ * @param {Sim} start @param {Input[]} inputs
+ * @returns {Slice[]}
+ */
+export function slicePlan(start, inputs) {
+  const s = structuredClone(start);
+  /** @type {Array<{room: number, frame: number, x: number, y: number, at: Sim}>} */
+  const cuts = [{ room: roomOf(s.hero.x), frame: 0, x: s.hero.x, y: s.hero.y, at: start }];
+  for (let f = 0; f < inputs.length; f++) {
+    step(s, inputs[f]);
+    const r = roomOf(s.hero.x);
+    if (s.hero.state === 'ground' && r > cuts[cuts.length - 1].room)
+      cuts.push({ room: r, frame: f + 1, x: s.hero.x, y: s.hero.y, at: structuredClone(s) });
+  }
+  return cuts.map((c, i) => {
+    const next = cuts[i + 1];
+    return {
+      room: c.room,
+      start: c.at,
+      inputs: inputs.slice(c.frame, next ? next.frame : inputs.length),
+      goal: next
+        ? {
+            x: next.x,
+            y: next.y,
+            done: (/** @type {Sim} */ t) =>
+              t.hero.state === 'ground' && roomOf(t.hero.x) >= next.room,
+          }
+        : { x: s.hero.x, y: s.hero.y, done: (/** @type {Sim} */ t) => t.won },
+    };
+  });
 }

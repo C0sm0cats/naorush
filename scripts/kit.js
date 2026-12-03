@@ -3,6 +3,7 @@
 //   node scripts/kit.js deaths --stage=4 --hero=charline --runs=20 [--room=3] [--seed=1]
 //                              [--reaction=0.12] [--jitter=2] [--nodes=200000] [--json]
 //                              [--max-time=600] [--budget=150000] [--retries=8] [--max-wall=1200]
+//   node scripts/kit.js witness --stage=0[,1…|all] [--hero=k] --runs=3 [deaths' options]
 //   node scripts/kit.js solve  --stage=0 --hero=kevin [--room=3] [--nodes=200000]
 //   node scripts/kit.js boss   --stage=2 --phase=2 [--hero=k]
 //   node scripts/kit.js link   --stage=4 --room=3 --hero=c [--boss=2] [--freeze] [--base=URL]
@@ -11,9 +12,23 @@
 // is bounded: `--max-time` seconds of game time, `--budget` search nodes, `--retries` failures
 // at one spot (then it ends as a `loop`); `--max-wall` real seconds bound the whole command
 // (runs not started by then are left out, and a run caught by it ends as `time`).
+// `witness` plays the same runs and says, for every death, whether its cause was on screen
+// (PC 16/9 and upright phone 9/19.5, the game's real camera) and warned 0.4 s before
+// (tests/kit/witness.js): a table by stage and hero, and a direct link for each death that
+// was not witnessed. `deaths --witness` adds the same columns to the deaths by room.
+// Both take `--slice` (play the plan room by room, `--slice-time=120` s per room: short
+// searches of `--slice-nodes=60000` nodes, the roof in minutes, DF-11; `--progress` prints
+// each stretch on stderr) and cache the solver's plan on disk
+// (`--plan-cache=<dir>`, default the temporary folder; `--no-cache`).
 import { devLink } from '../src/app/devlinks.js';
 import { solve } from '../src/game/solver.js';
-import { bot } from '../tests/kit/bot.js';
+import { LEVELS } from '../src/data/levels/index.js';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { bot, slicePlan } from '../tests/kit/bot.js';
+import { witness } from '../tests/kit/witness.js';
 import {
   HERO_KEYS,
   deathsByRoom,
@@ -51,14 +66,164 @@ const heroes = (v) =>
           })(),
       ];
 
-/** A stage and hero, placed at `--room` when given. @param {'kevin'|'charline'} hero */
-const start = (hero) => {
-  const s = loadStage(opt('stage') ?? '0', hero);
+/**
+ * A stage and hero, placed at `--room` when given.
+ * @param {'kevin'|'charline'} hero @param {number | string} [stage] Default: `--stage`.
+ */
+const start = (hero, stage = opt('stage') ?? '0') => {
+  const s = loadStage(stage, hero);
   const room = opt('room');
   if (room !== undefined) placeAt(s, Number(room));
   return s;
 };
 const pad = (/** @type {unknown} */ v, /** @type {number} */ n) => String(v).padEnd(n);
+/** @param {number} n @param {number} [d] */
+const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
+
+/** Input bits, in the order of a plan file. */
+const KEYS = /** @type {const} */ (['left', 'right', 'up', 'down', 'jump', 'fire']);
+
+/**
+ * The solver's plan for a stage and hero, from a disk cache when the same stage, hero,
+ * budget and simulation code were solved before (DF-11: the roof's plan alone takes
+ * minutes). `--plan-cache=<dir>` (default: the system's temporary folder), `--no-cache`.
+ * The key hashes the level, the hero, `--room`, the budget and every file of `src/game`.
+ * @param {number} index @param {'kevin'|'charline'} hero @param {number} nodes
+ */
+function planFor(index, hero, nodes) {
+  const dir = opt('plan-cache') ?? join(tmpdir(), 'naorush-plans');
+  const game = new URL('../src/game/', import.meta.url);
+  const hash = createHash('sha1').update(JSON.stringify([LEVELS[index], hero, opt('room'), nodes]));
+  for (const f of readdirSync(game).sort()) hash.update(f).update(readFileSync(new URL(f, game)));
+  const file = join(dir, `${LEVELS[index].id}-${hero}-${hash.digest('hex').slice(0, 16)}.json`);
+  if (!opt('no-cache'))
+    try {
+      /** @type {Array<[number, number]>} */
+      const runs = JSON.parse(readFileSync(file, 'utf8'));
+      const inputs = runs.flatMap(([bits, n]) => {
+        const input = Object.fromEntries(KEYS.map((k, i) => [k, Boolean(bits & (1 << i))]));
+        return Array.from(
+          { length: n },
+          () => /** @type {import('../src/game/sim.js').Input} */ (input),
+        );
+      });
+      return { won: true, inputs, cached: true };
+    } catch {
+      // Not solved yet (or an unreadable file): solve it.
+    }
+  const plan = solve(start(hero, index), { maxNodes: nodes });
+  if (plan.won && !opt('no-cache')) {
+    /** @type {Array<[number, number]>} */
+    const runs = [];
+    for (const i of plan.inputs) {
+      const bits = KEYS.reduce((b, k, j) => b | (i[k] ? 1 << j : 0), 0);
+      const last = runs[runs.length - 1];
+      if (last && last[0] === bits) last[1]++;
+      else runs.push([bits, 1]);
+    }
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, JSON.stringify(runs));
+  }
+  return { won: plan.won, inputs: plan.inputs, cached: false };
+}
+
+/**
+ * `--runs` bot runs of a stage with a hero (seeds from `--seed`), from the solver's plan,
+ * with the bot options of the command line; each followed by a witness when `watch`.
+ * `--slice`: each run plays the plan room by room (tests/kit/bot.js `slicePlan`), every
+ * stretch from where the plan enters its room, with `--slice-time` seconds of game time
+ * (default 120): its searches only reach the next room (DF-11). Null when the solver finds
+ * no way through.
+ * @param {number} index @param {'kevin'|'charline'} hero @param {number} deadline
+ * @param {boolean} watch
+ */
+function playRuns(index, hero, deadline, watch) {
+  const level = LEVELS[index];
+  const nodes = num('nodes', level.boss ? 500000 : 200000);
+  const plan = planFor(index, hero, nodes);
+  if (!plan.won) return null;
+  const slices = opt('slice') ? slicePlan(start(hero, index), plan.inputs) : null;
+  /** @type {import('../tests/kit/bot.js').BotRun[]} */
+  const runs = [];
+  /** @type {import('../tests/kit/witness.js').Witnessed[]} */
+  const seen = [];
+  const seed = num('seed', 1);
+  const base = {
+    reaction: num('reaction', 0.12),
+    jitter: num('jitter', 2),
+    maxNodes: nodes,
+    searchBudget: num('budget', 150000),
+    maxRetries: num('retries', 8),
+    deadline,
+  };
+  for (let k = 0; k < num('runs', 10) && performance.now() < deadline; k++) {
+    if (!slices) {
+      const w = watch ? witness(level, { stage: index }) : null;
+      runs.push(
+        bot(start(hero, index), {
+          ...base,
+          seed: seed + k,
+          maxTime: num('max-time', 600),
+          plan: plan.inputs,
+          onStep: w?.onStep,
+        }),
+      );
+      if (w) seen.push(...w.deaths);
+      continue;
+    }
+    // Room by room: one run is the sum of its stretches.
+    /** @type {import('../tests/kit/bot.js').BotRun} */
+    const sum = {
+      won: true,
+      status: 'won',
+      time: 0,
+      deaths: 0,
+      repairs: 0,
+      replans: 0,
+      explored: 0,
+      log: [],
+    };
+    for (const sl of slices) {
+      if (performance.now() > deadline) break;
+      const w = watch ? witness(level, { stage: index }) : null;
+      const s = structuredClone(sl.start);
+      const t0 = s.time;
+      const d0 = s.deaths;
+      const t1 = performance.now();
+      const r = bot(s, {
+        ...base,
+        // A stretch's searches reach the next room only: a small budget each.
+        maxNodes: num('slice-nodes', 60000),
+        seed: seed + k * 1000 + sl.room,
+        maxTime: num('slice-time', 120),
+        plan: sl.inputs,
+        goal: sl.goal,
+        onStep: w?.onStep,
+      });
+      sum.time += r.time - t0;
+      sum.deaths += r.deaths - d0;
+      sum.repairs += r.repairs;
+      sum.replans += r.replans;
+      sum.explored += r.explored;
+      sum.log.push(...r.log);
+      if (!r.won && sum.won) Object.assign(sum, { won: false, status: r.status });
+      if (w) seen.push(...w.deaths);
+      if (opt('progress'))
+        process.stderr.write(
+          `${level.id} ${hero} run ${k + 1} room ${sl.room}: ${r.status}, ` +
+            `${r.deaths - d0} deaths, ${r.explored} nodes, ${Math.round(performance.now() - t1)} ms\n`,
+        );
+    }
+    runs.push(sum);
+  }
+  return { runs, seen, cached: plan.cached };
+}
+
+/** Stages of `--stage`: one, a list (`0,2,4`) or `all`. */
+const stagesOpt = () => {
+  const v = opt('stage') ?? '0';
+  return v === 'all' ? LEVELS.map((_, i) => i) : v.split(',').map((x) => stageOf(x).index);
+};
 
 const commands = {
   rooms() {
@@ -85,13 +250,13 @@ const commands = {
     const runs = num('runs', 10);
     const seed = num('seed', 1);
     const deadline = performance.now() + num('max-wall', 1200) * 1000;
-    const nodes = num('nodes', level.boss ? 500000 : 200000);
+    const watch = Boolean(opt('witness'));
     /** @type {Record<string, unknown>} */
     const report = { stage: index, id: level.id, runs, seed, heroes: {} };
     for (const hero of heroes(opt('hero'))) {
       const t0 = performance.now();
-      const plan = solve(start(hero), { maxNodes: nodes });
-      if (!plan.won) {
+      const set = playRuns(index, hero, deadline, watch);
+      if (!set) {
         out(`${hero}: the solver finds no way through (raise --nodes)`);
         continue;
       }
@@ -99,22 +264,10 @@ const commands = {
       const all = [];
       /** @type {Record<string, number>} */
       const outcomes = {};
-      let played = 0;
+      const played = set.runs.length;
       let won = 0;
       let time = 0;
-      for (let k = 0; k < runs && performance.now() < deadline; k++) {
-        const r = bot(start(hero), {
-          seed: seed + k,
-          reaction: num('reaction', 0.12),
-          jitter: num('jitter', 2),
-          maxNodes: nodes,
-          maxTime: num('max-time', 600),
-          searchBudget: num('budget', 150000),
-          maxRetries: num('retries', 8),
-          deadline,
-          plan: plan.inputs,
-        });
-        played++;
+      for (const r of set.runs) {
         all.push(...r.log);
         outcomes[r.status] = (outcomes[r.status] ?? 0) + 1;
         if (r.won) {
@@ -136,6 +289,9 @@ const commands = {
           perRun: Math.round((r.deaths / per) * 100) / 100,
           vsMean: mean ? Math.round((r.deaths / mean) * 10) / 10 : 0,
           causes: r.causes,
+          ...(watch
+            ? { unwitnessed: set.seen.filter((w) => w.room === room && !w.ok).length }
+            : {}),
         };
       });
       // Where the runs that did not finish ended, by how they ended.
@@ -165,16 +321,86 @@ const commands = {
           .join(', ')}`,
       );
       if (ended.length) out(`ended in rooms: ${ended.join(', ')}`);
-      out(`${pad('room', 5)}${pad('deaths', 8)}${pad('/run', 6)}${pad('×mean', 7)}causes · name`);
+      const w = watch ? pad('unseen', 8) : '';
+      out(
+        `${pad('room', 5)}${pad('deaths', 8)}${pad('/run', 6)}${pad('×mean', 7)}${w}causes · name`,
+      );
       for (const r of rows)
         out(
           `${pad(r.room, 5)}${pad(r.deaths, 8)}${pad(r.perRun, 6)}${pad(r.vsMean, 7)}` +
+            (watch ? pad(r.unwitnessed, 8) : '') +
             `${Object.entries(/** @type {Record<string, number>} */ (r.causes))
               .map(([c, n]) => `${c} ${n}`)
               .join(', ')} · ${r.name}`,
         );
     }
     if (opt('json')) out(JSON.stringify(report, null, 1));
+  },
+
+  witness() {
+    const base = opt('base') ?? 'http://localhost:5220/';
+    const maxWall = num('max-wall', 1200) * 1000;
+    /** @type {Array<Record<string, unknown>>} */
+    const report = [];
+    /** @type {string[]} */
+    const table = [];
+    for (const index of stagesOpt())
+      for (const hero of heroes(opt('hero'))) {
+        const level = LEVELS[index];
+        const t0 = performance.now();
+        const set = playRuns(index, hero, t0 + maxWall, true);
+        if (!set) {
+          out(`${level.id} · ${hero}: the solver finds no way through (raise --nodes)`);
+          continue;
+        }
+        const rows = set.seen;
+        const bad = rows.filter((r) => !r.ok);
+        const count = (/** @type {(r: (typeof rows)[number]) => boolean} */ test) =>
+          rows.filter(test).length;
+        const line = {
+          stage: index,
+          id: level.id,
+          hero,
+          runs: set.runs.length,
+          won: set.runs.filter((r) => r.won).length,
+          deaths: rows.length,
+          unseenPc: count((r) => !r.seen.pc),
+          unseenPortrait: count((r) => !r.seen.portrait),
+          unwarned: count((r) => r.warned === false),
+          witnessed: rows.length ? round(1 - bad.length / rows.length) : 1,
+          ms: Math.round(performance.now() - t0),
+          unwitnessed: bad,
+        };
+        report.push(line);
+        table.push(
+          `${pad(`${index} ${level.id}`, 15)}${pad(hero, 10)}${pad(`${line.won}/${line.runs}`, 6)}` +
+            `${pad(line.deaths, 8)}${pad(line.unseenPc, 6)}${pad(line.unseenPortrait, 10)}` +
+            `${pad(line.unwarned, 10)}${pad(`${Math.round(line.witnessed * 100)} %`, 7)}` +
+            `${round(line.ms / 1000, 0)} s`,
+        );
+        if (opt('json')) continue;
+        out(
+          `\n${level.id} · ${hero} · ${line.runs} runs · ${rows.length} deaths · ` +
+            `${bad.length} not witnessed · ${round(line.ms / 1000, 1)} s`,
+        );
+        for (const r of bad)
+          out(
+            `  room ${r.room} « ${level.rooms[r.room] ?? '?'} » t ${r.t} ${r.cause} at ` +
+              `${r.at.x},${r.at.y} · pc ${r.seen.pc ? 'seen' : `UNSEEN ${r.ndc.pc.join(' ')}`} · ` +
+              `portrait ${r.seen.portrait ? 'seen' : `UNSEEN ${r.ndc.portrait.join(' ')}`} · ` +
+              `${r.warned === null ? 'no tell needed' : r.warned ? `warned ${r.lead} s` : `UNWARNED (${r.lead ?? 'no tell'} s)`}` +
+              ` · ${base}${r.link}`,
+          );
+      }
+    if (opt('json')) {
+      out(JSON.stringify(report, null, 1));
+      return;
+    }
+    out(
+      `\n${pad('stage', 15)}${pad('hero', 10)}${pad('won', 6)}${pad('deaths', 8)}` +
+        `${pad('pc', 6)}${pad('portrait', 10)}${pad('unwarned', 10)}${pad('ok', 7)}time`,
+    );
+    for (const l of table) out(l);
   },
 
   boss() {

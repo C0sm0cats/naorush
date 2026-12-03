@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { devLink, parseDevLink, spotIn } from '../src/app/devlinks.js';
+import { devLink, installDevLinks, parseDevLink, spotIn } from '../src/app/devlinks.js';
 import { LEVELS, ROOM_W } from '../src/data/levels/index.js';
 import { PATTERNS } from '../src/game/boss.js';
 import { step } from '../src/game/sim.js';
 import { solve } from '../src/game/solver.js';
-import { bot, rng, runsOf } from './kit/bot.js';
+import { bot, rng, runsOf, slicePlan } from './kit/bot.js';
 import {
   deathsByRoom,
   journal,
@@ -153,6 +153,33 @@ describe('targeting kit (IN-0)', () => {
     expect(parseDevLink(devLink(link))).toMatchObject(link);
   });
 
+  it('link names the stage being played', () => {
+    // RV-10: the menu (Play, Continue, Next) starts stages without the hook's `stage`.
+    let started = -1;
+    const nao = /** @type {any} */ ({
+      sim: loadStage(3, 'kevin'),
+      screen: 'play',
+      input: { state: () => IDLE },
+      camera: { snap: () => {} },
+      stage: (/** @type {number} */ i) => {
+        started = i;
+      },
+      setHero: () => {},
+      onEvent: () => {},
+      dev: { hold: false },
+    });
+    installDevLinks(nao, '');
+    nao.stageIndex = 3;
+    expect(nao.link()).toBe('?stage=3&room=0&hero=k&freeze=1');
+    placeAt(nao.sim, 2);
+    expect(nao.link()).toBe('?stage=3&room=2&hero=k&freeze=1');
+    // Without the game's own index, the stage last started through the hook.
+    delete nao.stageIndex;
+    nao.stage(5);
+    expect(started).toBe(5);
+    expect(nao.link()).toBe('?stage=5&room=2&hero=k&freeze=1');
+  });
+
   it('bot finishes the parking with both heroes and logs its deaths', () => {
     const r = rng(7);
     const a = [r(), r(), r()];
@@ -166,6 +193,20 @@ describe('targeting kit (IN-0)', () => {
     for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
       const plan = solve(loadStage(0, hero), { maxNodes: 200000 });
       expect(plan.won).toBe(true);
+      // DF-11: the plan cut room by room; each stretch's inputs reach its end from its start.
+      const slices = slicePlan(loadStage(0, hero), plan.inputs);
+      expect(slices.length).toBeGreaterThan(3);
+      expect(slices.reduce((n, sl) => n + sl.inputs.length, 0)).toBe(plan.inputs.length);
+      for (const [i, sl] of slices.entries()) {
+        if (i) expect(sl.room).toBeGreaterThan(slices[i - 1].room);
+        const t = structuredClone(sl.start);
+        for (const k of sl.inputs) step(t, k);
+        expect(sl.goal.done(t), `${hero} room ${sl.room}`).toBe(true);
+      }
+      // A stretch played by the bot ends at its goal, not at the exit.
+      const mid = slices[2];
+      const part = bot(structuredClone(mid.start), { plan: mid.inputs, goal: mid.goal, seed: 3 });
+      expect(part.won).toBe(true);
       // Without reaction time or jitter, the bot is the solver: no death.
       const perfect = bot(loadStage(0, hero), { plan: plan.inputs, reaction: 0, jitter: 0 });
       expect(perfect).toMatchObject({ won: true, deaths: 0, repairs: 0 });
