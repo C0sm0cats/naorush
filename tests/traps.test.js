@@ -3,9 +3,11 @@ import {
   POOL_HALF_DEPTH,
   SIGNALS,
   PIT_GLOW,
+  SHAFT_DEPTH,
   SPARK_WINDOW,
   camView,
   drawPits,
+  drawThing,
   pitGlowAt,
   pitLights,
   incomingSide,
@@ -29,9 +31,11 @@ import {
 import {
   HARDCORE_TRAPS,
   PERIOD,
+  PANEL_NEAR,
   SPRINKLER,
   WET,
   phaseOf,
+  warnMark,
   safeFloor,
   sinceSpray,
   wetSpan,
@@ -1077,10 +1081,12 @@ describe('live cables in a pit (JN-1)', () => {
     expect(xs[1]).toBeGreaterThanOrEqual(12);
     expect(xs[1]).toBeLessThanOrEqual(14);
     for (const l of pitLights) {
-      // Red, reaching about 4 tiles above the cables.
-      expect(l.color[0]).toBeGreaterThan(4 * l.color[1]);
-      expect(l.radius).toBeGreaterThanOrEqual(5);
+      // Deep red, under the floor line (the top of the pit's walls, y 3 here), reaching
+      // 2 tiles above it.
+      expect(l.color[0]).toBeGreaterThan(10 * l.color[1]);
       expect(l.pos[1]).toBeGreaterThan(1);
+      expect(l.pos[1]).toBeLessThan(3);
+      expect(l.pos[1] + l.radius).toBeCloseTo(3 + PIT_GLOW.above);
     }
     // Added once, whatever the number of frames; same objects every frame.
     const first = pitLights[0];
@@ -1182,5 +1188,222 @@ describe('live cables in a pit (JN-1)', () => {
     // The cables hanging over a wall and the danger sign build too.
     expect(PIT_MODELS.pitDrape().mat.length).toBeGreaterThan(0);
     expect(PIT_MODELS.shockSign().mat.length).toBeGreaterThan(0);
+  });
+});
+
+describe('ceiling panels and sprinklers mark the surface below while they warn (JN-8, JN-10)', () => {
+  /**
+   * The mark lies on the first surface under the trap: solid ground, or the cables
+   * of a pit, with nothing solid in between.
+   * @param {Sim} s @param {any} th @param {number} x @param {number} from @param {string} at
+   */
+  const onFirstSurface = (s, th, x, from, at) => {
+    const m = warnMark(s, th);
+    expect(m, at).not.toBeNull();
+    if (!m) return;
+    expect(m.x, at).toBe(x);
+    expect(m.k, at).toBeGreaterThan(0);
+    const c = Math.floor(x);
+    const row = m.cables ? m.y : m.y - 1;
+    expect(tileAt(s, c, row), at).toBe(m.cables ? TILE.HAZARD : tileAt(s, c, row));
+    if (!m.cables) expect([TILE.SOLID, TILE.LOOSE, TILE.CRATE], at).toContain(tileAt(s, c, row));
+    for (let r = from; r > row; r--) expect(tileAt(s, c, r), at).toBe(TILE.EMPTY);
+  };
+
+  it('every panel of every stage marks where it lands while it shakes and falls', () => {
+    let n = 0;
+    for (const level of LEVELS) {
+      const s = createSim(level, 'kevin');
+      for (const th of s.things.filter((t) => t.kind === 'panel')) {
+        for (const state of ['shaking', 'falling'])
+          onFirstSurface(
+            s,
+            { ...th, state, t: 0.1 },
+            th.x + 0.5,
+            Math.ceil(th.y) - 1,
+            `${level.id} x ${th.x} ${state}`,
+          );
+        n++;
+      }
+    }
+    expect(n).toBeGreaterThan(10);
+  });
+
+  it('every sprinkler of every stage rings the first surface below while it drips, cables too', () => {
+    let n = 0;
+    for (const level of LEVELS) {
+      const s = createSim(level, 'kevin');
+      for (const th of s.things.filter((t) => t.kind === 'sprinkler')) {
+        const at = `${level.id} x ${th.x}`;
+        const k0 = phaseOf(s, th, PERIOD.sprinkler);
+        // Into the drip, then into the spray: marked only during the drip.
+        s.time += (SPRINKLER.drip + 0.2 - k0 + PERIOD.sprinkler) % PERIOD.sprinkler;
+        onFirstSurface(s, th, th.x, Math.ceil(th.y1 ?? th.y + 1) - 1, at);
+        s.time += SPRINKLER.spray - SPRINKLER.drip;
+        expect(warnMark(s, th), at).toBeNull();
+        s.time = 0;
+        n++;
+      }
+    }
+    expect(n).toBeGreaterThan(20);
+    // T&S x 73.5 drips over the cables of a pit: the ring sits on the cables.
+    const s = createSim(/** @type {any} */ (LEVELS.find((l) => l.id === 'ts')), 'kevin');
+    const th = s.things.find((t) => t.kind === 'sprinkler' && t.x === 73.5);
+    if (!th) throw new Error('no sprinkler at T&S x 73.5');
+    s.time = (SPRINKLER.drip + 0.1 - (th.phase ?? 0) + 2 * PERIOD.sprinkler) % PERIOD.sprinkler;
+    expect(warnMark(s, th)?.cables).toBe(true);
+  });
+
+  it('an armed panel shows faint dust only to a hero walking up on the floor below', () => {
+    const s = createSim(/** @type {any} */ (LEVELS.find((l) => l.id === 'ts')), 'kevin');
+    const th = /** @type {any} */ (s.things.find((t) => t.kind === 'panel' && t.x === 36));
+    const m = /** @type {any} */ ({ ...warnMark(s, { ...th, state: 'falling' }) });
+    Object.assign(s.hero, { x: th.x + 0.5 - HERO.w / 2 + PANEL_NEAR + 1, y: m.y });
+    expect(warnMark(s, th)).toBeNull();
+    s.hero.x -= 2;
+    expect(warnMark(s, th)?.k).toBeGreaterThan(0);
+    expect(warnMark(s, th)?.k).toBeLessThan(0.4);
+    s.hero.y = m.y - 3;
+    expect(warnMark(s, th)).toBeNull();
+    expect(warnMark(s, { ...th, state: 'broken' })).toBeNull();
+  });
+
+  it('draws the mark without a frame-to-frame blink, wider in « Contraste élevé »', () => {
+    const mesh = (/** @type {string} */ name) => /** @type {any} */ ({ name });
+    const ringMesh = mesh('halo');
+    const view = /** @type {any} */ ({
+      things: { panel: mesh('panel'), boss: { halo: ringMesh } },
+      props: {
+        shadow: mesh('shadow'),
+        binders: mesh('binders'),
+        sprinkler: mesh('sprinkler'),
+        spray: mesh('spray'),
+        puddle: mesh('puddle'),
+      },
+      cube: mesh('cube'),
+      glow: () => ({ mesh: mesh('glow'), model: new Float32Array(16) }),
+    });
+    const s = createSim(/** @type {any} */ (LEVELS.find((l) => l.id === 'ts')), 'kevin');
+    const panel = /** @type {any} */ (s.things.find((t) => t.kind === 'panel'));
+    const drip = /** @type {any} */ (s.things.find((t) => t.kind === 'sprinkler' && t.x === 73.5));
+    s.time = (SPRINKLER.drip + 0.1 - (drip.phase ?? 0) + 2 * PERIOD.sprinkler) % PERIOD.sprinkler;
+    /** @param {any} th @param {number} t @param {object} o */
+    const rings = (th, t, o) => {
+      Object.assign(view, { flash: true, contrast: false }, o);
+      /** @type {any[]} */
+      const items = [];
+      drawThing(view, items, s, th, t);
+      return items.filter((it) => it.mesh === ringMesh).map((it) => it.model[0]);
+    };
+    // A floor above the camera hides its top: the panel also marks the floor's front edge.
+    Object.assign(view, { flash: true, contrast: false });
+    /** @type {any[]} */
+    const front = [];
+    drawThing(view, front, s, { ...panel, state: 'shaking', t: 0.2 }, 1);
+    expect(front.some((it) => it.mesh === view.cube && it.model[14] > 1.4)).toBe(true);
+    for (const th of [
+      { ...panel, state: 'shaking', t: 0.2 },
+      { ...drip, state: 'drip' },
+    ]) {
+      expect(rings(th, 1, {}).length).toBeGreaterThan(0);
+      // Flashs off: the ring holds still from one frame to the next.
+      const a = rings(th, 1, { flash: false });
+      const b = rings(th, 1 + 1 / 60, { flash: false });
+      expect(b).toEqual(a);
+      expect(Math.max(...rings(th, 1, { flash: false, contrast: true }))).toBeGreaterThan(
+        Math.max(...a),
+      );
+    }
+  });
+});
+
+describe('pit glow and shafts (AV-16, AV-17)', () => {
+  const mesh = /** @type {any} */ ({});
+  const cube = /** @type {any} */ ({ name: 'cube' });
+  const view = /** @type {any} */ ({
+    things: {
+      pitCables: mesh,
+      pitCables2: mesh,
+      pitCables4: mesh,
+      pitDrape: mesh,
+      shockSign: mesh,
+    },
+    cube,
+    glow: () => ({ mesh, model: new Float32Array(16) }),
+    lights: [],
+  });
+
+  it('lights only the pit and 2 tiles above its lip: no wall further than 2 tiles from it', () => {
+    for (const level of LEVELS) {
+      const s = createSim(level, 'kevin');
+      const r = pitRuns(s);
+      for (let i = 0; i < r.length; i += 5) {
+        const [c0, c1, row] = [r[i], r[i + 1], r[i + 2]];
+        const wall = Math.max(r[i + 3], r[i + 4]);
+        const lip = wall > 0 ? row + PIT.bed + wall : row + 1;
+        for (const hx of [c0 - 3, (c0 + c1) / 2, c1 + 2]) {
+          Object.assign(s.hero, { x: hx, y: row + 1 });
+          for (const contrast of [false, true]) {
+            Object.assign(view, { theme: level.theme ?? 'office', flash: true, contrast });
+            drawPits(view, [], s, 1);
+            const l = pitLights.find((L) => L.radius > 0 && L.pos[0] >= c0 && L.pos[0] <= c1);
+            if (!l) continue;
+            const at = `${level.id} pit ${c0}`;
+            expect(l.pos[1], at).toBeLessThan(lip);
+            expect(l.pos[1] + l.radius, at).toBeLessThanOrEqual(lip + PIT_GLOW.above + 1e-9);
+            // The back wall 2 tiles past either end of the pit gets no light at all.
+            for (const x of [c0 - 2, c1 + 2])
+              expect(Math.hypot(x - l.pos[0], -2.4 - l.pos[2]), at).toBeGreaterThan(l.radius);
+          }
+        }
+      }
+    }
+  });
+
+  it('is dimmer in a light office than in the dark data centre', () => {
+    const s = sim(room(20, [...fill(' ', 8, 9, 2, 2), ...fill('^', 8, 9, 1, 1)]));
+    s.hero.x = 8;
+    Object.assign(view, { theme: 'office', flash: false, contrast: false });
+    drawPits(view, [], s, 1);
+    /** The red of the light on this pit (the other slot is parked, its colour stale). */
+    const red = () => Math.max(...pitLights.filter((l) => l.radius > 0).map((l) => l.color[0]));
+    const office = red();
+    Object.assign(view, { theme: 'datacenter' });
+    drawPits(view, [], s, 1);
+    expect(red()).toBeGreaterThan(office * 1.4);
+  });
+
+  it('every pit over the void of an open stage stands on a shaft running out of sight', () => {
+    let n = 0;
+    for (const level of LEVELS) {
+      const s = createSim(level, 'kevin');
+      const r = pitRuns(s);
+      for (let i = 0; i < r.length; i += 5) {
+        const [c0, c1, row] = [r[i], r[i + 1], r[i + 2]];
+        s.hero.x = (c0 + c1) / 2;
+        /** @type {any[]} */
+        const items = [];
+        drawPits(view, items, s, 1);
+        const shafts = items.filter(
+          (it) => it.mesh === cube && it.model[5] > 1 && Math.abs(it.model[12] - s.hero.x) < 0.01,
+        );
+        if (!s.open || tileAt(s, c0, row - 1) !== TILE.EMPTY) {
+          expect(shafts, `${level.id} pit ${c0}`).toEqual([]);
+          continue;
+        }
+        n++;
+        expect(shafts.length, `${level.id} pit ${c0}`).toBe(1);
+        const m = shafts[0].model;
+        expect(m[13] + m[5] / 2).toBeCloseTo(row);
+        // Down to solid ground, or out of sight.
+        const bottom = Math.round(m[13] - m[5] / 2);
+        expect(bottom <= row - SHAFT_DEPTH + 1 || tileAt(s, c0, bottom - 1) !== TILE.EMPTY).toBe(
+          true,
+        );
+        expect(m[0]).toBeCloseTo(c1 - c0);
+      }
+    }
+    // The rooftop's Toiture technique pit (x 48–50) at least.
+    expect(n).toBeGreaterThan(0);
   });
 });

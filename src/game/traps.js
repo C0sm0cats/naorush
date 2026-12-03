@@ -413,6 +413,68 @@ export function stepSprinkler(s, t) {
     hurt(s, s.hero, 'water', t.x);
 }
 
+/**
+ * Where a warning lands (JN-8, JN-10): the first surface under a ceiling panel or a
+ * sprinkler head, that is the top of the first solid tile or the live cables of a
+ * pit (`cables`, `y` then the bottom of that tile: the renderer adds the tray height).
+ * `k` (0 to 1) is how close the strike is. One object, rewritten by {@link warnMark}.
+ */
+export const MARK = { x: 0, y: 0, k: 0, cables: false };
+/** A hero this close (in tiles) under an armed panel already sees its dust. */
+export const PANEL_NEAR = 3;
+
+/**
+ * The mark on the first surface below column x, from row `from` down.
+ * @param {Sim} s @param {number} x @param {number} from @param {number} k
+ */
+function markBelow(s, x, from, k) {
+  const c = Math.floor(x);
+  for (let r = from; r >= 0; r--) {
+    const cables = tileAt(s, c, r) === TILE.HAZARD;
+    if (cables || solid(s, c, r)) {
+      MARK.x = x;
+      MARK.y = cables ? r : r + 1;
+      MARK.k = k;
+      MARK.cables = cables;
+      return MARK;
+    }
+  }
+  return null;
+}
+
+/**
+ * The spot a panel or a sprinkler marks on the surface below while it warns, so the
+ * warning reads at the hero's height even with the ceiling out of frame: a panel's
+ * dust as the hero walks up to it (faint), shakes and falls; a sprinkler's ring while
+ * it drips. Null when it is not warning (or nothing lies below).
+ * @param {Sim} s @param {Thing} t
+ * @returns {typeof MARK | null} The shared {@link MARK}, valid until the next call.
+ */
+export function warnMark(s, t) {
+  if (t.kind === 'panel') {
+    const x = t.x + 0.5;
+    let k = 0;
+    if (t.state === 'shaking') k = 0.4 + 0.6 * Math.min(1, (t.t ?? 0) / 0.35);
+    else if (t.state === 'falling') k = 1;
+    else if (t.state === 'armed') {
+      const d = Math.abs(s.hero.x + HERO.w / 2 - x);
+      if (d < PANEL_NEAR) k = 0.4 * (1 - d / PANEL_NEAR);
+    }
+    if (k <= 0) return null;
+    const m = markBelow(s, x, Math.ceil(t.y) - 1, k);
+    // While armed, only for a hero on that floor (not one walking a floor further down).
+    if (m && t.state === 'armed' && Math.abs(s.hero.y - m.y) > 1.5) return null;
+    return m;
+  }
+  if (t.kind === 'sprinkler' && t.state !== 'dry') {
+    const p = phaseOf(s, t, PERIOD.sprinkler);
+    if (p < SPRINKLER.drip || p >= SPRINKLER.spray) return null;
+    const k = (p - SPRINKLER.drip) / (SPRINKLER.spray - SPRINKLER.drip);
+    return markBelow(s, t.x, Math.ceil(t.y1 ?? t.y + 1) - 1, k);
+  }
+  return null;
+}
+
 /** Printer that fires paper sheets along the floor: blink, then shoot. @param {Sim} s @param {Thing} t */
 export function stepPrinter(s, t) {
   const k = phaseOf(s, t, PERIOD.printer);

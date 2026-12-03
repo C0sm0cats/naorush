@@ -3,7 +3,7 @@ import { FRESH, poseCharacter, poseOptions } from '../gfx/characters.js';
 import { WARN, consultLength, teleportTarget } from '../game/boss.js';
 import { HERO, TILE, tileAt } from '../game/sim.js';
 import { SPRING_STOP, pileColumn } from '../game/enemies.js';
-import { PERIOD, WET, phaseOf, sinceSpray, wetSpan } from '../game/traps.js';
+import { PERIOD, WET, phaseOf, sinceSpray, warnMark, wetSpan } from '../game/traps.js';
 import { PIT } from '../gfx/things.js';
 import { multiply, rotationX, rotationY, rotationZ, scaling, translation } from '../gfx/mat4.js';
 import { blinkAt, idlePose } from './poses.js';
@@ -37,6 +37,10 @@ const DRIP_GLOW = [0.5, 0.8, 1];
 const GLINT = [1.3, 1.45, 1.6];
 const SECRET_GLOW = [1.4, 1.2, 0.5];
 const RACK_GLOW = [1, 0.5, 0.15];
+/** Dust under a ceiling panel about to fall, and drops ringing where a sprinkler aims (JN-8, JN-10). */
+const DUST_TINT = [0.85, 0.78, 0.66];
+const MARK_AMBER = [1.55, 0.62, 0.04];
+const MARK_WATER = [0.55, 1.05, 1.6];
 /** @type {Pose} */
 const INTERN_STUNNED = {
   legL: 1.5,
@@ -406,6 +410,82 @@ function wetGlint(view, x0, x1, y, t) {
   out.push(view.glow(x0 + (x1 - x0) * k, y + 0.03, 0.05, 0.05, GLINT));
 }
 
+/** « Flashs » and « Contraste élevé » for the current drawThing() call (see drawPrefs). */
+let markFlash = true,
+  markStrong = false;
+
+/**
+ * JN-8: a ceiling panel's dust shadow on the surface it will land on, faint as the
+ * hero walks up, darkening and ringed amber as it shakes, with dust specks drifting
+ * down to it: the warning reads at the hero's height with the ceiling out of frame.
+ * @param {import('./scene.js').LevelView} view @param {Sim} sim @param {Thing} th
+ * @param {number} t
+ */
+function dustMark(view, sim, th, t) {
+  const m = warnMark(sim, th);
+  if (!m) return;
+  const y = m.cables ? m.y + PIT.bed : m.y;
+  const k = m.k;
+  const d = 0.5 + 0.7 * k;
+  at(view.props.shadow, m.x, y + 0.02, 0, scaling(d, 1, d, E1));
+  // Amber (steady without « Flashs », a slow breath with them), wider in « Contraste élevé ».
+  const f = (0.55 + 0.45 * k) * (markFlash ? 0.85 + 0.15 * Math.sin(t * 9) : 1);
+  // A floor above the camera hides its top: a line on its front edge reads from below too.
+  lit(
+    view.cube,
+    m.x,
+    y - 0.04,
+    1.43,
+    pool.tint(MARK_AMBER[0] * f * k, MARK_AMBER[1] * f * k, MARK_AMBER[2] * f * k),
+    scaling(d * (markStrong ? 1.3 : 1), markStrong ? 0.12 : 0.08, 0.03, E1),
+  );
+  if (th.state === 'armed') return;
+  ring(
+    view,
+    m.x,
+    y + 0.03,
+    0,
+    d * (markStrong ? 1.35 : 1.1),
+    pool.tint(MARK_AMBER[0] * f, MARK_AMBER[1] * f, MARK_AMBER[2] * f),
+  );
+  if (markStrong) ring(view, m.x, y + 0.035, 0, d * 0.7, MARK_AMBER);
+  // Dust specks falling from the ceiling to the mark (they pass the hero's head).
+  if (th.state !== 'shaking') return;
+  const top = th.y + 0.8;
+  for (let i = 0; i < 3; i++) {
+    const p = (t * 1.4 + i / 3 + th.x * 0.13) % 1;
+    lit(
+      view.cube,
+      m.x + (i - 1) * 0.22,
+      top - (top - y) * p * p,
+      0.6,
+      DUST_TINT,
+      scaling(0.09, 0.09, 0.09, E1),
+    );
+  }
+}
+
+/**
+ * JN-10: drops falling from a dripping sprinkler all the way down (three of them,
+ * so one is always level with the hero) and a ring widening on the first surface
+ * below, floor or cables, where the jet will strike.
+ * @param {import('./scene.js').LevelView} view @param {Sim} sim @param {Thing} th
+ * @param {number} top @param {number} t
+ */
+function dripMark(view, sim, th, top, t) {
+  const m = warnMark(sim, th);
+  const y = m ? (m.cables ? m.y + PIT.bed : m.y) : (th.y0 ?? 0);
+  const h = top - 0.25 - y;
+  for (let i = 0; i < 3; i++) {
+    const p = (t * 1.6 + i / 3) % 1;
+    out.push(view.glow(th.x, top - 0.25 - h * p, -0.3, markStrong ? 0.12 : 0.09, DRIP_GLOW));
+  }
+  if (!m) return;
+  const d = 0.45 + 0.4 * m.k;
+  ring(view, th.x, y + 0.03, -0.3, markStrong ? d * 1.3 : d, MARK_WATER);
+  if (markStrong) ring(view, th.x, y + 0.035, -0.3, d * 0.75, WARN_AMBER);
+}
+
 /**
  * @param {import('./scene.js').LevelView} view
  * @param {DrawItem[]} items
@@ -419,8 +499,12 @@ export function drawThing(view, items, sim, th, t) {
   out = items;
   // Recycled items during a LevelView frame; new ones otherwise.
   pool = view.pool ?? FRESH;
-  cues =
-    drawPrefs.cues || Boolean(/** @type {{cues?: boolean}} */ (/** @type {unknown} */ (view)).cues);
+  const prefs = /** @type {{cues?: boolean, flash?: boolean, contrast?: boolean}} */ (
+    /** @type {unknown} */ (view)
+  );
+  cues = drawPrefs.cues || Boolean(prefs.cues);
+  markFlash = drawPrefs.flash && prefs.flash !== false;
+  markStrong = drawPrefs.contrast || Boolean(prefs.contrast);
   const partner = sim.heroId === 'kevin' ? 'charline' : 'kevin';
   switch (th.kind) {
     case 'concert':
@@ -515,6 +599,7 @@ export function drawThing(view, items, sim, th, t) {
             -0.2,
             rotationZ(th.state === 'shaking' ? 0.08 + Math.sin(t * 35) * 0.06 : 0, E1),
           );
+        dustMark(view, sim, th, t);
         break;
       }
       // A cracking ceiling tile swings down on one side.
@@ -526,6 +611,7 @@ export function drawThing(view, items, sim, th, t) {
           -0.6,
           rotationZ(th.state === 'shaking' ? -0.1 + Math.sin(t * 50) * 0.04 : 0, E1),
         );
+      dustMark(view, sim, th, t);
       break;
     case 'bottle':
       if (th.state !== 'burst')
@@ -661,10 +747,7 @@ export function drawThing(view, items, sim, th, t) {
         it.tint = SPRAY_TINT;
         it.noShadow = true;
       }
-      if (th.state === 'drip') {
-        const k = ((t * 1.6) % 1) * (top - (th.y0 ?? 0));
-        items.push(view.glow(th.x, top - 0.25 - k, -0.3, 0.07, DRIP_GLOW));
-      }
+      if (th.state === 'drip') dripMark(view, sim, th, top, t);
       if (th.state !== 'dry') {
         // Countdown lights beside the head, under the ceiling.
         const sig = signalAt('sprinkler', phaseOf(sim, th, PERIOD.sprinkler));
@@ -1671,31 +1754,35 @@ const PIT_NEAR = 12;
  * on, a little brighter while a cable sparks; « Contraste élevé » brighter and wider.
  */
 export const PIT_GLOW = Object.freeze({
-  /** Reach of the light (tiles): faint 4 tiles above the cables. */
-  radius: 6.5,
-  /** Above the cable tray, a little in front of the back wall. */
-  lift: 0.35,
+  /** AV-16: the light reaches this far above the pit's lip (tiles), no further. */
+  above: 2,
+  /** Just above the cable tray, under the floor line, a little in front of the back wall. */
+  lift: 0.1,
+  /** In a deep pit, at most this far under the lip (so its walls glow near the top). */
+  sink: 1.2,
   z: -0.2,
+  /** Light offices (theme 'office'): dimmer, so a pale wall turns red near the pit, never pastel. */
+  office: 0.6,
   /** Pulse: angular speed (rad/s, about 2.6 s a beat) and depth. */
   pulse: 2.4,
   depth: 0.25,
   /** Extra brightness while one of the pit's cables sparks (« Flashs » on only). */
   spark: 0.25,
-  /** « Contraste élevé »: brighter and a tile wider. */
+  /** « Contraste élevé »: brighter (not wider: the glow stays on the pit). */
   strong: 1.35,
   /** Pits further than this from the hero (tiles) get no light. */
   far: 14,
 });
 const GLOW_SLOTS = 2;
-const GLOW_RED = [1.6, 0.18, 0.06];
+const GLOW_RED = [1.6, 0.1, 0.03];
 /** The pit lights, reused every frame (no allocation). */
 export const pitLights = Array.from({ length: GLOW_SLOTS }, () => ({
   pos: [0, -1e4, 0],
   radius: 0,
   color: [0, 0, 0],
 }));
-/** Best pits this frame, as [distance, x, bed, sparking] per slot. */
-const GLOW_PICK = new Float64Array(GLOW_SLOTS * 4);
+/** Best pits this frame, as [distance, x, bed, sparking, lip] per slot. */
+const GLOW_PICK = new Float64Array(GLOW_SLOTS * 5);
 
 /**
  * Brightness of a pit's light at time t (no flicker without « Flashs »).
@@ -1774,6 +1861,28 @@ function spark(view, x, y, z, k, flashes, t, seed) {
   bar(view, x, y + 0.03, z + 0.03, 0.16, 0.018, spin * 0.6 - 0.3, ARC_BLUE);
 }
 
+/** AV-17: depth of the shaft under a pit over the void (tiles), past the lowest view. */
+export const SHAFT_DEPTH = 14;
+const SHAFT_TINT = [0.02, 0.021, 0.027];
+const SHAFT_BAND = [0.05, 0.05, 0.06];
+
+/**
+ * A pit tray over the void (open stage): a dark service shaft under it, as deep as
+ * the next solid tile below or SHAFT_DEPTH, with a slightly lighter band (a console)
+ * under the tray. Two items.
+ * @param {import('./scene.js').LevelView} view @param {Sim} sim @param {number} c0
+ * @param {number} c1 @param {number} r
+ */
+function shaft(view, sim, c0, c1, r) {
+  let b = r - 1;
+  while (b > r - SHAFT_DEPTH && tileAt(sim, c0, b) === TILE.EMPTY) b--;
+  if (tileAt(sim, c0, b) !== TILE.EMPTY) b++;
+  const w = c1 - c0,
+    cx = (c0 + c1) / 2;
+  lit(view.cube, cx, (r + b) / 2, -0.5, SHAFT_TINT, scaling(w, r - b, 3.8, E1));
+  lit(view.cube, cx, r - 0.15, 1.42, SHAFT_BAND, scaling(w, 0.3, 0.04, E1));
+}
+
 /**
  * The live cables of every pit near the hero: loose cables over the tray, cables
  * hanging over the walls, the danger sign at the front, the red-hot bare ends and
@@ -1796,7 +1905,7 @@ export function drawPits(view, items, sim, t) {
   const runs = pitRuns(sim);
   const hx = sim.hero.x;
   let sparks = 0;
-  for (let j = 0; j < GLOW_SLOTS; j++) GLOW_PICK[j * 4] = Infinity;
+  for (let j = 0; j < GLOW_SLOTS; j++) GLOW_PICK[j * 5] = Infinity;
   for (let i = 0; i < runs.length; i += 5) {
     const c0 = runs[i],
       c1 = runs[i + 1],
@@ -1851,7 +1960,17 @@ export function drawPits(view, items, sim, t) {
     if (hatch) hatchBox(view, c0, r + 0.3, c1, r + 1, 0.9, t);
     // The glow: on the stretch of the pit nearest the hero.
     const gx = Math.min(Math.max(hx + 0.4, c0 + 0.5), c1 - 0.5);
-    pickGlow(Math.hypot(gx - hx, bed - sim.hero.y), gx, bed, sparks > sparks0);
+    const wall = Math.max(runs[i + 3], runs[i + 4]);
+    pickGlow(
+      Math.hypot(gx - hx, bed - sim.hero.y),
+      gx,
+      bed,
+      sparks > sparks0,
+      wall > 0 ? bed + wall : r + 1,
+    );
+    // AV-17: over the void of an open stage, the tray sits on a dark service shaft
+    // running down out of sight instead of floating.
+    if (sim.open && tileAt(sim, c0, r - 1) === TILE.EMPTY) shaft(view, sim, c0, c1, r);
   }
   placeGlow(view, t, flashes, strong);
 }
@@ -1859,17 +1978,19 @@ export function drawPits(view, items, sim, t) {
 /**
  * Keeps the GLOW_SLOTS nearest pits of this frame (insertion into a fixed array).
  * @param {number} d @param {number} x @param {number} bed @param {boolean} sparking
+ * @param {number} lip Top of the pit's walls (its floor line).
  */
-function pickGlow(d, x, bed, sparking) {
+function pickGlow(d, x, bed, sparking, lip) {
   if (d > PIT_GLOW.far) return;
   let j = GLOW_SLOTS - 1;
-  if (!(d < GLOW_PICK[j * 4])) return;
-  for (; j > 0 && GLOW_PICK[(j - 1) * 4] > d; j--)
-    for (let k = 0; k < 4; k++) GLOW_PICK[j * 4 + k] = GLOW_PICK[(j - 1) * 4 + k];
-  GLOW_PICK[j * 4] = d;
-  GLOW_PICK[j * 4 + 1] = x;
-  GLOW_PICK[j * 4 + 2] = bed;
-  GLOW_PICK[j * 4 + 3] = sparking ? 1 : 0;
+  if (!(d < GLOW_PICK[j * 5])) return;
+  for (; j > 0 && GLOW_PICK[(j - 1) * 5] > d; j--)
+    for (let k = 0; k < 5; k++) GLOW_PICK[j * 5 + k] = GLOW_PICK[(j - 1) * 5 + k];
+  GLOW_PICK[j * 5] = d;
+  GLOW_PICK[j * 5 + 1] = x;
+  GLOW_PICK[j * 5 + 2] = bed;
+  GLOW_PICK[j * 5 + 3] = sparking ? 1 : 0;
+  GLOW_PICK[j * 5 + 4] = lip;
 }
 
 /**
@@ -1880,25 +2001,31 @@ function pickGlow(d, x, bed, sparking) {
  */
 function placeGlow(view, t, flashes, strong) {
   const lights = /** @type {{lights?: unknown[]}} */ (/** @type {unknown} */ (view)).lights;
+  const theme = /** @type {{theme?: string}} */ (/** @type {unknown} */ (view)).theme;
+  const office = !theme || theme === 'office';
   let any = false;
   for (let j = 0; j < GLOW_SLOTS; j++) {
     const L = pitLights[j];
-    const d = GLOW_PICK[j * 4];
+    const d = GLOW_PICK[j * 5];
     if (d === Infinity) {
       L.pos[1] = -1e4;
       L.radius = 0;
       continue;
     }
     any = true;
-    const x = GLOW_PICK[j * 4 + 1];
+    const x = GLOW_PICK[j * 5 + 1];
+    const lip = GLOW_PICK[j * 5 + 4];
     // Without « Flashs » the sparks are a slow amber pulse: the light never jumps.
     const k =
-      pitGlowAt(x, t, flashes, flashes && GLOW_PICK[j * 4 + 3] > 0) *
-      (strong ? PIT_GLOW.strong : 1);
+      pitGlowAt(x, t, flashes, flashes && GLOW_PICK[j * 5 + 3] > 0) *
+      (strong ? PIT_GLOW.strong : 1) *
+      (office ? PIT_GLOW.office : 1);
+    // AV-16: under the floor line, reaching PIT_GLOW.above tiles over the lip at most.
+    const y = Math.max(GLOW_PICK[j * 5 + 2] + PIT_GLOW.lift, lip - PIT_GLOW.sink);
     L.pos[0] = x;
-    L.pos[1] = GLOW_PICK[j * 4 + 2] + PIT_GLOW.lift;
+    L.pos[1] = y;
     L.pos[2] = PIT_GLOW.z;
-    L.radius = PIT_GLOW.radius + (strong ? 1 : 0);
+    L.radius = lip + PIT_GLOW.above - y;
     L.color[0] = GLOW_RED[0] * k;
     L.color[1] = GLOW_RED[1] * k;
     L.color[2] = GLOW_RED[2] * k;
