@@ -16,16 +16,16 @@ Le tutoriel : chaque danger de base apparaît seul, avec sa bulle d’aide.
 - **Courbe** (dangers par salle) : 0 · 2 · 2 · 1 · 2 · 1 · 1 · 2 · 3 · 1 · 1, moyenne 1,45. Montée douce, sommet aux Sprinklers, repos aux Ascenseurs.
 - **Moment mémorable** : la Gaine technique, trois monte-charges à contretemps au-dessus d’une fosse de câbles.
 - **Gag propre** : le Directeur de Projets a oublié son badge sur son bureau et entre avec un badge visiteur ; affiches « covoiturage » et « note de frais » au mur. ⚠️ Aucun gag de décor (le parking n’a pas d’objet-gag, `planJokes` ne couvre pas l’ambiance `dawn`).
-- **Temps le plus rapide** : Kévin 51,7 s · Charline 44,1 s.
+- **Temps le plus rapide** : Kévin 48,4 s · Charline 40,1 s.
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 | Entrée B2 | Les premiers pas entre les voitures | Saut sur le toit d’une voiture, accroche au mur de 3 cases (deux bulles) | Rien | — | Toute la salle, badge Chronotime dès x 5 | — |
 | 1 | Allée des archives | Le premier collègue en call et la première fosse | CR : le collègue file en réunion ; câbles à nu (bulles) | Sauter la fosse de câbles | Deux secrets dans la même salle | Badge x 29, café | Kévin : niche derrière deux cartons (x 25). Charline : rebord au-dessus de la fosse (x 35, y 8) |
 | 2 | Places visiteurs | Les voitures servent de marches au-dessus des câbles | L’aspirateur fait tremplin (bulle) | Fosse de câbles entre deux voitures | Le tremplin mène aux tickets du haut | Après la fosse | — |
-| 3 | Monte-charge | Le premier ascenseur | Monter sur le monte-charge (bulle) | Rien de dangereux | Une flaque en haut du bloc (sol glissant, sans danger autour) | Toute la salle | — |
-| 4 | Passerelle | Une passerelle à trous au-dessus d’une longue fosse de câbles | — | Sauts entre petites plates-formes, collègue au bout | — | Badge x 81 au départ | — |
-| 5 | Gaine technique | Trois monte-charges à contretemps | — | Passer de l’un à l’autre au-dessus des câbles | Les nacelles se croisent | Badge x 101 | — |
+| 3 | Monte-charge | Le premier ascenseur | Monter sur le monte-charge (bulle) | Rien de dangereux | Une flaque en haut du bloc (sol glissant, sans danger autour) | Toute la salle, badge x 72 en haut du bloc | — |
+| 4 | Passerelle | Une passerelle à trous au-dessus d’une longue fosse de câbles | — | Collègue au départ, puis sauts entre petites plates-formes | — | Le bloc du départ, avant le collègue | — |
+| 5 | Gaine technique | Trois monte-charges à contretemps | — | Passer de l’un à l’autre au-dessus des câbles | Les nacelles se croisent | Badge x 95, six cases avant la fosse | — |
 | 6 | Bornes de recharge | Monter sur le quai de recharge | — | Aspirateur enfermé : tremplin vers le bloc de 3 cases (ou accroche) | — | Avant le quai | — |
 | 7 | Rampe d’accès | Une rampe en escalier, un stagiaire en haut | — | Stagiaire qui fonce, puis fosse de câbles | ⚠️ Premier stagiaire, sans bulle (elle n’arrive qu’en LCP7, salle 2) | — | — |
 | 8 | Sprinklers | Un couloir de trois douches | Sprinkler : il goutte, puis il arrose (bulle) | Passer entre deux douches | Les tickets sont sous les sprinklers | Avant le premier | — |
@@ -67,8 +67,8 @@ La salle serveurs, de nuit : nacelles au-dessus des câbles, faux plancher piég
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | Accueil T&S | La nacelle qui monte au badge | Nacelle (bulle), sans danger dessous | Rien | Le badge est en haut d’un bloc | Toute la salle | — |
-| 1 | Fosse à câbles | Traverser la fosse en nacelle | Ne pas traîner sur les dalles (bulle) | Deux nacelles et un îlot de dalles au-dessus des câbles, dalle de plafond | L’îlot cède sous les pieds | Bloc au bout de la fosse | — |
+| 0 | Accueil T&S | La nacelle qui monte au badge | Nacelle (bulle), sans danger dessous | Rien | Le badge est en haut d’un bloc, derrière un muret qui arrête la course | Toute la salle | — |
+| 1 | Fosse à câbles | Traverser la fosse en nacelle | Ne pas traîner sur les dalles (bulle) | Deux nacelles à contretemps et un îlot de dalles au-dessus des câbles (la seconde accoste le bloc d’arrivée), dalle de plafond sur ce bloc | L’îlot cède sous les pieds | Le plot fixe au bout de l’îlot, où attendre la seconde nacelle | — |
 | 2 | Baies serveurs | Dessus ou dessous des baies | — | Deux sprinklers sur le dessus | Café dans la niche | Badge x 59 | Kévin : niche fermée par des cartons sous les baies (x 53) |
 | 3 | Allée froide | Sauter de baie en baie | — | Fosses de câbles sous deux sprinklers | — | Sur les baies | — |
 | 4 | Supervision | La salle de supervision, la plus chargée | — | Collègue, tiroir, sprinkler, trappe cachée au-dessus des câbles | ⚠️ Première visio du jeu, au milieu de six dangers, sans bulle ni démonstration | — | Charline : sur la passerelle de supervision (x 90, y 8) |

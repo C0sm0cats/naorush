@@ -306,16 +306,14 @@ describe('the story’s difficulty curve', () => {
   });
 });
 
-describe('the rooftop finale', () => {
-  it('leaves a second of free running after every badge', () => {
-    // JN-7: back at a badge, running straight on for a second (about six tiles) never
-    // ends in cables, the void or a hit, with the traps at any phase. Only the rooftop
-    // holds to it so far (the parking and T&S each have a badge a pit closer).
-    const level = LEVELS.find((l) => l.id === 'rooftop');
-    if (!level) throw new Error('no rooftop');
+describe('every stage', () => {
+  it.each(LEVELS)('$id leaves a second of free running after every badge', (level) => {
+    // JN-7, NV-8: back at a badge, running straight on for a second (about six tiles)
+    // never ends in cables, the void or a hit, with the traps at any phase. A low wall
+    // that stops the run counts as safe, and so does a drop onto a floor or a ledge.
     const IDLE = { left: false, right: false, up: false, down: false, jump: false, fire: false };
     const badges = createSim(level, 'kevin').things.filter((t) => t.kind === 'checkpoint');
-    expect(badges.length).toBeGreaterThan(2);
+    expect(badges.length).toBeGreaterThan(1);
     for (const hero of HEROES)
       for (const badge of badges)
         for (let delay = 0; delay < 4; delay += 0.4) {
@@ -333,10 +331,13 @@ describe('the rooftop finale', () => {
           });
           const hearts = sim.hero.hearts;
           for (let i = 0; i < 60; i++) step(sim, { ...IDLE, right: true });
+          // A run that ends in mid-air has to land (or catch a ledge) safely: cables at
+          // the bottom of a pit only kill on arrival.
+          for (let i = 0; i < 180 && sim.hero.state === 'air'; i++) step(sim, IDLE);
           const why = `${hero}, badge at ${badge.x}, after ${delay.toFixed(1)} s`;
           expect(sim.deaths, why).toBe(0);
-          // Not on its way down a hole either (the void takes a while to send you back).
-          expect(sim.hero.y, why).toBeGreaterThan(badge.y - 1);
+          // Not on its way down into the void either (it takes a while to send you back).
+          if (level.open) expect(sim.hero.y, why).toBeGreaterThan(badge.y - 1);
           expect(sim.hero.hearts, why).toBe(hearts);
         }
   });
