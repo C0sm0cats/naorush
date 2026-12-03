@@ -4,16 +4,17 @@ import {
   DT,
   GRAVITY,
   HERO,
+  HURT_INSET,
   TILE,
   emit,
   fallThing,
+  grazes,
   hurt,
   knock,
   make,
   solid,
   standsIn,
   tileAt,
-  touches,
 } from './world.js';
 
 /**
@@ -316,7 +317,7 @@ export function stepInvite(s, t) {
   if (t.t > 3 || solid(s, Math.floor(t.x + Math.sign(t.vx) * 0.2), Math.floor(t.y))) {
     t.alive = false;
     emit(s, 'poof', t.x, t.y);
-  } else if (s.hero.state !== 'dead' && touches(s.hero, t, 0.2, 0.15)) {
+  } else if (s.hero.state !== 'dead' && grazes(s.hero, t, 0.2, 0.15)) {
     t.alive = false;
     hurt(s, s.hero, 'invite', t.x - Math.sign(t.vx));
   }
@@ -330,7 +331,7 @@ export function stepKpi(s, t) {
   if (solid(s, Math.floor(t.x), Math.floor(t.y)) || t.y < -2 || t.t > 4) {
     t.alive = false;
     emit(s, 'poof', t.x, t.y);
-  } else if (s.hero.state !== 'dead' && touches(s.hero, t, 0.35, 0.35)) {
+  } else if (s.hero.state !== 'dead' && grazes(s.hero, t, 0.35, 0.35)) {
     t.alive = false;
     hurt(s, s.hero, 'kpi', t.x - Math.sign(t.vx));
   }
@@ -344,7 +345,7 @@ export function stepWave(s, t) {
     t.alive = false;
   else if (
     hero.state !== 'dead' &&
-    Math.abs(t.x - (hero.x + HERO.w / 2)) < 0.45 &&
+    Math.abs(t.x - (hero.x + HERO.w / 2)) < 0.45 - HURT_INSET.side &&
     hero.y < t.y + 0.5
   )
     hurt(s, hero, 'wave', t.x - Math.sign(t.vx));

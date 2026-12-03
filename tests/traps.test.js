@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   POOL_HALF_DEPTH,
   SIGNALS,
+  PIT_GLOW,
   SPARK_WINDOW,
   camView,
   drawPits,
+  pitGlowAt,
+  pitLights,
   incomingSide,
   pitRuns,
   signalAt,
@@ -13,8 +16,18 @@ import {
   zoneSpan,
 } from '../src/app/draw-things.js';
 import { LEVELS } from '../src/data/levels/index.js';
-import { HERO, TILE, createSim, step, tileAt } from '../src/game/sim.js';
 import {
+  DT,
+  HARDCORE_TRAPS as SIM_HARDCORE,
+  HERO,
+  TILE,
+  createSim,
+  setHardcore,
+  step,
+  tileAt,
+} from '../src/game/sim.js';
+import {
+  HARDCORE_TRAPS,
   PERIOD,
   SPRINKLER,
   WET,
@@ -45,6 +58,129 @@ function standAndStep(s, x) {
   Object.assign(s.hero, { x, y: 3, vx: 0, vy: 0, state: 'ground', invuln: 0, hearts: 4 });
   return has(run(s, IDLE, 1), 'hurt');
 }
+
+describe('warnings in « Sans filet » (PE-1)', () => {
+  /**
+   * Seconds between a trap's first warning (telegraph or crack) and the event that
+   * makes it dangerous, in « Sans filet » or not.
+   * @param {import('../src/game/world.js').LevelDef} def @param {string} danger
+   * @param {number} from First step a warning counts from (a cycle may start mid-warning).
+   * @param {boolean} hardcore
+   */
+  function warning(def, danger, from, hardcore) {
+    const s = sim(def, 'kevin');
+    if (hardcore) setHardcore(s);
+    s.assist = true;
+    let warned = -1;
+    for (let f = 1; f <= 60 * 8; f++) {
+      s.hero.invuln = 99;
+      step(s, IDLE);
+      for (const e of s.events) {
+        if (f >= from && warned < 0 && (e.type === 'telegraph' || e.type === 'crack')) warned = f;
+        if (warned >= 0 && e.type === danger) return (f - warned) * DT;
+      }
+    }
+    return Infinity;
+  }
+  /** @type {[string, import('../src/game/world.js').LevelDef, string, number][]} */
+  const TRAPS = [
+    [
+      'drawer',
+      room(16, [
+        ['#', 3, 3],
+        ['d', 4, 3],
+        ['S', 12, 3],
+      ]),
+      'drawerOut',
+      2,
+    ],
+    [
+      'sprinkler',
+      room(16, [
+        ['w', 8, 10],
+        ['S', 2, 3],
+      ]),
+      'sprayOn',
+      2,
+    ],
+    [
+      'printer',
+      room(16, [
+        ['P', 8, 3],
+        ['S', 2, 3],
+      ]),
+      'paperShot',
+      2,
+    ],
+    [
+      'beamer',
+      room(16, [
+        ['J', 8, 3],
+        ['S', 2, 3],
+      ]),
+      'bossThrow',
+      2,
+    ],
+    [
+      'chair',
+      room(16, [
+        ['c', 11, 3],
+        ['S', 6, 3],
+      ]),
+      'chairRoll',
+      1,
+    ],
+    [
+      'loose',
+      room(16, [
+        ['-', 6, 2],
+        ['S', 6, 3],
+      ]),
+      'collapse',
+      1,
+    ],
+    [
+      'trapdoor',
+      room(16, [
+        ['L', 6, 2],
+        ['S', 6, 3],
+      ]),
+      'trapdoor',
+      1,
+    ],
+  ];
+
+  it('warns at least 0.4 s ahead in « Sans filet » too', () => {
+    // One speed-up for the step loop and the warnings.
+    expect(HARDCORE_TRAPS).toBe(SIM_HARDCORE);
+    for (const [name, def, danger, from] of TRAPS) {
+      const normal = warning(def, danger, from, false);
+      const fast = warning(def, danger, from, true);
+      expect(fast, name).toBeGreaterThanOrEqual(0.4 - 1e-9);
+      // No longer than in normal mode (give or take a step): « Sans filet » stays the harder one.
+      expect(fast, name).toBeLessThanOrEqual(normal + DT + 1e-9);
+    }
+  });
+
+  it('keeps the rest of each cycle faster in « Sans filet »', () => {
+    // The drawer still slams out more often: only its rattle is kept long enough.
+    const def = TRAPS[0][1];
+    /** @param {boolean} hc */
+    const outs = (hc) => {
+      const s = sim(def, 'kevin');
+      if (hc) setHardcore(s);
+      s.assist = true;
+      let n = 0;
+      for (let f = 0; f < 60 * 30; f++) {
+        s.hero.invuln = 99;
+        step(s, IDLE);
+        n += s.events.filter((e) => e.type === 'drawerOut').length;
+      }
+      return n;
+    };
+    expect(outs(true)).toBeGreaterThan(outs(false));
+  });
+});
 
 describe('hidden trapdoor', () => {
   // Trapdoor at column 5 over live cables.
@@ -373,8 +509,12 @@ describe('water-cooler bottle', () => {
     Object.assign(s.hero, { x: bottle.x - 0.36 - HERO.w, invuln: 0 });
     run(s, IDLE, 1);
     expect(s.hero.hearts).toBe(4);
-    // Right against it: hurt.
+    // A toe against it does no harm (IN-15: the hurt box is narrower than the body)...
     Object.assign(s.hero, { x: bottle.x - 0.25 - HERO.w, invuln: 0 });
+    run(s, IDLE, 1);
+    expect(s.hero.hearts).toBe(4);
+    // ...a foot into it does.
+    Object.assign(s.hero, { x: bottle.x - 0.12 - HERO.w, invuln: 0 });
     run(s, IDLE, 1);
     expect(s.hero.hearts).toBe(3);
   });
@@ -901,6 +1041,85 @@ describe('live cables in a pit (JN-1)', () => {
         }
       }
     }
+  });
+
+  it('lights the walls of a pit near the hero in red, two lights at most, none by a safe pit (IN-23)', () => {
+    const mesh = /** @type {any} */ ({});
+    const things = {
+      pitCables: mesh,
+      pitCables2: mesh,
+      pitCables4: mesh,
+      pitDrape: mesh,
+      shockSign: mesh,
+    };
+    const view = /** @type {any} */ ({
+      things,
+      cube: mesh,
+      glow: () => ({ mesh, model: new Float32Array(16) }),
+      lights: [],
+    });
+    // Two pits of cables and a safe (empty) one.
+    const def = room(30, [
+      ...fill(' ', 5, 6, 2, 2),
+      ...fill('^', 5, 6, 1, 1),
+      ...fill(' ', 12, 13, 2, 2),
+      ...fill('^', 12, 13, 1, 1),
+      ...fill(' ', 20, 21, 2, 2),
+    ]);
+    const s = sim(def);
+    s.hero.x = 9;
+    Object.assign(view, { flash: true, contrast: false });
+    drawPits(view, [], s, 1);
+    expect(view.lights).toEqual(pitLights);
+    const xs = pitLights.map((l) => l.pos[0]).sort((a, b) => a - b);
+    expect(xs[0]).toBeGreaterThanOrEqual(5);
+    expect(xs[0]).toBeLessThanOrEqual(7);
+    expect(xs[1]).toBeGreaterThanOrEqual(12);
+    expect(xs[1]).toBeLessThanOrEqual(14);
+    for (const l of pitLights) {
+      // Red, reaching about 4 tiles above the cables.
+      expect(l.color[0]).toBeGreaterThan(4 * l.color[1]);
+      expect(l.radius).toBeGreaterThanOrEqual(5);
+      expect(l.pos[1]).toBeGreaterThan(1);
+    }
+    // Added once, whatever the number of frames; same objects every frame.
+    const first = pitLights[0];
+    for (let f = 0; f < 30; f++) drawPits(view, [], s, f / 30);
+    expect(view.lights.length).toBe(2);
+    expect(pitLights[0]).toBe(first);
+    // Beside the safe pit only, far from the cables: the lights go out of reach.
+    const lone = sim(room(60, [...fill(' ', 50, 51, 2, 2), ...fill('^', 3, 4, 1, 1)]));
+    lone.hero.x = 50;
+    drawPits(view, [], lone, 2);
+    for (const l of pitLights) expect(l.radius).toBe(0);
+    // « Contraste élevé »: brighter.
+    s.hero.x = 9;
+    Object.assign(view, { flash: false, contrast: false });
+    drawPits(view, [], s, 1);
+    const plain = Math.max(...pitLights.map((l) => l.color[0]));
+    Object.assign(view, { contrast: true });
+    drawPits(view, [], s, 1);
+    expect(Math.max(...pitLights.map((l) => l.color[0]))).toBeGreaterThan(plain * 1.2);
+    expect(PIT_GLOW.strong).toBeGreaterThan(1);
+  });
+
+  it('pulses slowly, and without « Flashs » it never jumps from one frame to the next', () => {
+    let lo = Infinity,
+      hi = 0,
+      jump = 0;
+    for (let i = 0; i < 60 * 10; i++) {
+      const k = pitGlowAt(7, i / 60, false, i % 3 === 0);
+      if (i) jump = Math.max(jump, Math.abs(k - pitGlowAt(7, (i - 1) / 60, false, false)));
+      lo = Math.min(lo, k);
+      hi = Math.max(hi, k);
+    }
+    // A visible beat, slower than 1 Hz, never dark.
+    expect(hi - lo).toBeGreaterThan(0.15);
+    expect(PIT_GLOW.pulse / (2 * Math.PI)).toBeLessThan(1);
+    expect(lo).toBeGreaterThan(0.6);
+    expect(jump).toBeLessThan(0.01);
+    // With « Flashs », a spark brightens it.
+    expect(pitGlowAt(7, 1, true, true)).toBeGreaterThan(pitGlowAt(7, 1, true, false));
   });
 
   it('sparks now and then, in short crackles, the same way every time', () => {

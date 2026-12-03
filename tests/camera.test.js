@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { HERO, step } from '../src/game/sim.js';
+import { LEVELS } from '../src/data/levels/index.js';
+import { HERO, createSim, dropAhead, step } from '../src/game/sim.js';
+import { solve } from '../src/game/solver.js';
+import { TILE, solid, tileAt } from '../src/game/world.js';
 import { IDLE, fill, input, room, sim } from './mechanics-kit.js';
 import {
   Camera,
   cameraTarget,
+  dropLook,
   fallLook,
   followHeight,
+  portraitLead,
   topReach,
   viewHeight,
 } from '../src/app/camera.js';
@@ -19,7 +24,7 @@ const visible = (/** @type {Camera} */ cam) => 2 * cam.dist * Math.tan(FOV / 2);
 /**
  * Lets the camera settle on a framing.
  * @param {number} aspect
- * @param {{x: number, y: number, facing: number, visH?: number, low?: number, peek?: number}} focus
+ * @param {{x: number, y: number, facing: number, visH?: number, low?: number, peek?: number, drop?: number | null}} focus
  */
 function settle(aspect, focus, bounds = LEVEL) {
   const cam = new Camera();
@@ -309,7 +314,9 @@ describe('falls into the void (JN-4)', () => {
           const h = s.hero;
           if (dead < 0 && h.state === 'dead') dead = f;
           const x = h.x + HERO.w / 2;
-          const { viewProj } = cam.update(1 / 60, aspect, { x, y: h.y, facing: h.facing }, BOUNDS);
+          // The look ahead at the rim (GP-6) as main.js feeds it.
+          const focus = { x, y: h.y, facing: h.facing, drop: dropAhead(s) };
+          const { viewProj } = cam.update(1 / 60, aspect, focus, BOUNDS);
           // Feet and head both in the frame, every step of the fall and of the pause.
           const feet = ndcY(viewProj, x, h.y);
           const head = ndcY(viewProj, x, h.y + HERO.h);
@@ -332,4 +339,233 @@ describe('falls into the void (JN-4)', () => {
       expect(cam.y).toBeCloseTo(ty, 3);
     }
   });
+});
+
+/** Screen x (NDC, -1 left to 1 right) of a world point at z = 0. @param {Float32Array} m @param {number} x @param {number} y */
+function ndcX(m, x, y) {
+  return (m[0] * x + m[4] * y + m[12]) / (m[3] * x + m[7] * y + m[15]);
+}
+
+describe('the bottom of a drop shows before the jump (GP-6)', () => {
+  const PC = 16 / 9;
+  const UPRIGHT = 412 / 915;
+
+  it('finds live cables, a long drop or the void ahead, nothing on a floor or a step down', () => {
+    // A cable pit at columns 8–9 (cables at y 0, its rim at y 3), a 1-tile step down at 14.
+    const def = room(24, [
+      ['S', 3, 3],
+      ...fill(' ', 8, 9, 1, 2),
+      ...fill('^', 8, 9, 0, 0),
+      ...fill(' ', 14, 22, 2, 2),
+    ]);
+    const s = sim(def);
+    Object.assign(s.hero, { x: 4, y: 3, facing: 1 });
+    expect(dropAhead(s), 'four tiles from the rim').toBe(null);
+    Object.assign(s.hero, { x: 5.6 });
+    expect(dropAhead(s), 'at the rim, facing the pit').toBe(0.5);
+    Object.assign(s.hero, { facing: -1 });
+    expect(dropAhead(s), 'back to the pit').toBe(null);
+    Object.assign(s.hero, { x: 12.5, facing: 1 });
+    expect(dropAhead(s), 'a step down').toBe(null);
+    Object.assign(s.hero, { x: 8.2, y: 4.5, state: 'air' });
+    expect(dropAhead(s), 'in the air over the pit').toBe(0.5);
+    Object.assign(s.hero, { x: 3, y: 4.5, facing: -1 });
+    expect(dropAhead(s), 'a hop over the floor').toBe(null);
+    Object.assign(s.hero, { state: 'dead' });
+    expect(dropAhead(s), 'dead').toBe(null);
+    const open = sim(room(24, [['S', 3, 3], ...fill(' ', 10, 17, 0, 2)], { open: true }));
+    Object.assign(open.hero, { x: 8.5, facing: 1 });
+    expect(dropAhead(open), 'the void').toBe(-1);
+    // High above the void, the look stops five tiles down (no zoom for a bottomless drop).
+    Object.assign(open.hero, { x: 11, y: 9, state: 'air' });
+    expect(dropAhead(open), 'high over the void').toBe(4);
+    // A drop of more than four tiles to a floor, safe or not, shows too (the roof).
+    const deep = sim(room(24, [['S', 3, 8], ...fill('#', 1, 9, 3, 7)]));
+    Object.assign(deep.hero, { x: 8.6, y: 8, facing: 1 });
+    expect(dropAhead(deep)).toBe(3);
+  });
+
+  it('shows the bottom of every deep cable pit from its rim, on a PC', () => {
+    // Every run of cables with a rim beside it, three tiles or more above them (A3).
+    let pits = 0;
+    for (const L of LEVELS) {
+      const s = sim(L);
+      const bounds = { w: s.w, h: s.h, sky: L.theme === 'rooftop' ? 4 : 0 };
+      for (let r = 0; r < s.h; r++)
+        for (let x0 = 0; x0 < s.w; x0++) {
+          if (tileAt(s, x0, r) !== TILE.HAZARD || tileAt(s, x0 - 1, r) === TILE.HAZARD) continue;
+          let x1 = x0;
+          while (tileAt(s, x1 + 1, r) === TILE.HAZARD) x1++;
+          for (const [side, col] of [
+            [1, x0 - 1],
+            [-1, x1 + 1],
+          ]) {
+            let y = r;
+            while (y < s.h && !solid(s, col, y)) y++;
+            if (y >= s.h) continue;
+            while (y < s.h && solid(s, col, y)) y++;
+            if (y - (r + 1) < 3) continue;
+            pits++;
+            const x = col + 0.5 - side * 0.3;
+            Object.assign(s.hero, {
+              x: x - HERO.w / 2,
+              y,
+              vx: 0,
+              vy: 0,
+              facing: side,
+              state: 'ground',
+            });
+            const tag = `${L.id} rim ${col},${y}`;
+            for (const [aspect, lift] of [
+              [PC, 0],
+              [UPRIGHT, 1.1],
+            ]) {
+              const focus = { x, y: y - lift, facing: side, drop: dropAhead(s) };
+              const { out } = settle(aspect, focus, bounds);
+              const m = out.viewProj;
+              const bx = side > 0 ? x0 + 0.5 : x1 + 0.5;
+              expect(
+                Math.abs(ndcY(m, bx, r + 0.7)),
+                `${tag} ${aspect.toFixed(2)}: bottom`,
+              ).toBeLessThan(1.05);
+              expect(
+                Math.abs(ndcX(m, bx, r + 0.7)),
+                `${tag} ${aspect.toFixed(2)}: bottom`,
+              ).toBeLessThan(1.05);
+              // The hero, head to feet, stays in.
+              expect(ndcY(m, x, y + HERO.h), `${tag}: head`).toBeLessThan(0.95);
+              expect(ndcY(m, x, y), `${tag}: feet`).toBeGreaterThan(-0.95);
+            }
+          }
+        }
+    }
+    expect(pits).toBeGreaterThanOrEqual(13);
+  });
+
+  it('frames as before away from a drop, and looks no further than needed', () => {
+    expect(dropLook(null, 3, 8.2)).toBe(0);
+    expect(dropLook(undefined, 3, 8.2)).toBe(0);
+    // A bottom already in view: no look down.
+    expect(dropLook(2, 3, 8.2)).toBeCloseTo(0, 9);
+    // A deep one: the camera looks down, never so far the hero's head leaves.
+    expect(dropLook(-5, 8, 8.2)).toBeLessThan(0);
+    expect(dropLook(-5, 8, 8.2) + 2.2 + 4.1).toBeGreaterThan(HERO.h);
+    const flat = settle(PC, { x: 40, y: 3, facing: 1 });
+    const same = settle(PC, { x: 40, y: 3, facing: 1, drop: null });
+    expect(same.cam.y).toBeCloseTo(flat.cam.y, 6);
+    expect(visible(same.cam)).toBeCloseTo(visible(flat.cam), 6);
+  });
+
+  it('lets a peek win over the drop, and leaves boss shots alone', () => {
+    const peek = settle(PC, { x: 40, y: 8, facing: 1, peek: 1, drop: 0.5 });
+    const up = settle(PC, { x: 40, y: 8, facing: 1, peek: 1 });
+    expect(peek.cam.y).toBeCloseTo(up.cam.y, 6);
+    const shot = settle(PC, { x: 40, y: 8, facing: 1, visH: 9, drop: 0.5 });
+    const plain = settle(PC, { x: 40, y: 8, facing: 1, visH: 9 });
+    expect(shot.cam.y).toBeCloseTo(plain.cam.y, 6);
+  });
+});
+
+describe('an upright phone leads a runner further (GP-5)', () => {
+  const UPRIGHT = 412 / 915;
+  const visW = followHeight(UPRIGHT, 12) * UPRIGHT;
+
+  it('leads further with speed, back to the usual lead at a stop', () => {
+    const still = portraitLead(visW, 1, 0);
+    expect(still).toBeCloseTo(Math.min(1.5, visW * 0.3), 6);
+    // Kévin at full run: the reach (38 % of the width) plus the camera's lag.
+    expect(portraitLead(visW, 1, 6.2)).toBeGreaterThan(still + 1.3);
+    expect(portraitLead(visW, -1, -7)).toBeLessThan(-still - 1.3);
+  });
+
+  it('shows four tiles ahead of a runner, the hero still well inside the screen', () => {
+    for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
+      const s = sim(room(80, [['S', 3, 3]]), hero);
+      const cam = new Camera();
+      cam.snap(s.hero.x, s.hero.y + 3);
+      let m = cam.out.viewProj;
+      let worst = 0;
+      for (let f = 0; f < 300; f++) {
+        step(s, input({ right: true }));
+        const h = s.hero;
+        const x = h.x + HERO.w / 2;
+        m = cam.update(
+          1 / 60,
+          UPRIGHT,
+          { x, y: h.y - 1.1, facing: h.facing },
+          { w: 80, h: 12 },
+        ).viewProj;
+        worst = Math.max(worst, Math.abs(ndcX(m, x, h.y + 0.8)));
+        if (f === 150) {
+          expect(ndcX(m, x + 4, h.y), `${hero}: four tiles ahead`).toBeLessThan(1.05);
+          expect(ndcX(m, x - HERO.w / 2, h.y), `${hero}: the hero's back`).toBeGreaterThan(-0.95);
+        }
+      }
+      expect(worst, `${hero}: the hero stays inside`).toBeLessThan(0.85);
+    }
+  });
+});
+
+describe('jumps of the solver’s route (A2, GP-5)', () => {
+  // The parking, first stage: every jump of the solver's winning route, the camera
+  // followed step by step as main.js feeds it; at take-off, is the landing in the frame?
+  /** @type {Record<string, import('../src/game/sim.js').Input[]>} */
+  const plans = {};
+  const DEVICES = { pc: [1280 / 720, 0], portrait: [412 / 915, 1.1] };
+  /** @param {'kevin'|'charline'} hero @param {'pc'|'portrait'} dev */
+  function jumps(hero, dev) {
+    const level = LEVELS[0];
+    plans[hero] ??= solve(createSim(level, hero), { maxNodes: 200000 }).inputs;
+    const [aspect, lift] = DEVICES[dev];
+    const s = createSim(level, hero);
+    const bounds = { w: s.w, h: s.h, sky: 0 };
+    const cam = new Camera();
+    cam.snap(s.hero.x, s.hero.y + 3);
+    /** @type {Array<[number, number]>} */
+    const out = [];
+    /** @type {{f: number, m: Float32Array} | null} */
+    let open = null;
+    plans[hero].forEach((inp, f) => {
+      step(s, inp);
+      const h = s.hero;
+      const focus = {
+        x: h.x + HERO.w / 2,
+        y: h.y - lift,
+        facing: h.facing,
+        peek: h.peek,
+        drop: dropAhead(s),
+      };
+      const { viewProj } = cam.update(1 / 60, aspect, focus, bounds);
+      if (s.events.some((e) => e.type === 'jump')) open = { f, m: Float32Array.from(viewProj) };
+      else if (open && (h.state === 'ground' || h.state === 'hang') && f > open.f + 3) {
+        const x = h.x + HERO.w / 2;
+        out.push([ndcX(open.m, x, h.y + 0.2), ndcY(open.m, x, h.y + 0.2)]);
+        open = null;
+      }
+    });
+    return out;
+  }
+  const blind = (/** @type {Array<[number, number]>} */ js, edge = 1.05) =>
+    js.filter(([x, y]) => Math.abs(x) > edge || Math.abs(y) > edge).length;
+
+  it('shows where every jump of the solver’s route lands before take-off', () => {
+    for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
+      const pc = jumps(hero, 'pc');
+      expect(pc.length, hero).toBeGreaterThan(30);
+      expect(blind(pc, 1.15), `${hero} pc`).toBe(0);
+    }
+    const k = jumps('kevin', 'portrait');
+    expect(blind(k) / k.length, 'kevin portrait').toBeLessThanOrEqual(0.1);
+  }, 300000);
+
+  // Charline's running jumps carry 5 to 7 tiles: more than the 4.7-tile-wide upright view
+  // can show ahead with her in it, unless the view widens (RA-8 forbids it). Open (GP-5).
+  it.fails(
+    'shows where Charline’s jumps land before take-off on an upright phone',
+    () => {
+      const c = jumps('charline', 'portrait');
+      expect(blind(c) / c.length).toBeLessThanOrEqual(0.1);
+    },
+    300000,
+  );
 });

@@ -1664,6 +1664,49 @@ const SPARKS_MAX = 3;
 const PIT_NEAR = 12;
 
 /**
+ * IN-23: red light rising from the cables up the pit's walls, so a deadly pit reads
+ * from its edge even with its floor out of frame (a safe pit stays dark). Point lights
+ * of the stage (the renderer keeps the 8 nearest the camera): GLOW_SLOTS of them, on
+ * the pits nearest the hero, parked out of reach otherwise. Slow pulse; with « Flashs »
+ * on, a little brighter while a cable sparks; « Contraste élevé » brighter and wider.
+ */
+export const PIT_GLOW = Object.freeze({
+  /** Reach of the light (tiles): faint 4 tiles above the cables. */
+  radius: 6.5,
+  /** Above the cable tray, a little in front of the back wall. */
+  lift: 0.35,
+  z: -0.2,
+  /** Pulse: angular speed (rad/s, about 2.6 s a beat) and depth. */
+  pulse: 2.4,
+  depth: 0.25,
+  /** Extra brightness while one of the pit's cables sparks (« Flashs » on only). */
+  spark: 0.25,
+  /** « Contraste élevé »: brighter and a tile wider. */
+  strong: 1.35,
+  /** Pits further than this from the hero (tiles) get no light. */
+  far: 14,
+});
+const GLOW_SLOTS = 2;
+const GLOW_RED = [1.6, 0.18, 0.06];
+/** The pit lights, reused every frame (no allocation). */
+export const pitLights = Array.from({ length: GLOW_SLOTS }, () => ({
+  pos: [0, -1e4, 0],
+  radius: 0,
+  color: [0, 0, 0],
+}));
+/** Best pits this frame, as [distance, x, bed, sparking] per slot. */
+const GLOW_PICK = new Float64Array(GLOW_SLOTS * 4);
+
+/**
+ * Brightness of a pit's light at time t (no flicker without « Flashs »).
+ * @param {number} seed @param {number} t @param {boolean} flashes @param {boolean} sparking
+ */
+export function pitGlowAt(seed, t, flashes, sparking) {
+  const k = 1 - PIT_GLOW.depth * (0.5 + 0.5 * Math.sin(t * PIT_GLOW.pulse + seed * 0.7));
+  return flashes && sparking ? k + PIT_GLOW.spark : k;
+}
+
+/**
  * The drop from the top of the wall beside a pit to its cable tray (0: no wall, the
  * cables lie flush with the floor there). Walls more than two tiles high are not draped.
  * @param {Sim} sim @param {number} c Wall column. @param {number} r Pit row.
@@ -1753,6 +1796,7 @@ export function drawPits(view, items, sim, t) {
   const runs = pitRuns(sim);
   const hx = sim.hero.x;
   let sparks = 0;
+  for (let j = 0; j < GLOW_SLOTS; j++) GLOW_PICK[j * 4] = Infinity;
   for (let i = 0; i < runs.length; i += 5) {
     const c0 = runs[i],
       c1 = runs[i + 1],
@@ -1762,6 +1806,7 @@ export function drawPits(view, items, sim, t) {
       end = Math.min(c1, Math.ceil(hx + PIT_NEAR));
     if (a >= end) continue;
     const bed = r + PIT.bed;
+    const sparks0 = sparks;
     // Loose cables, four or two tiles to an item where the run is long enough.
     let c = a;
     for (; c + 4 <= end; c += 4) at(M.pitCables4, c + 2, bed, 0).noShadow = true;
@@ -1804,5 +1849,60 @@ export function drawPits(view, items, sim, t) {
     for (let s = c0 + Math.min(4, (c1 - c0) / 2); s < c1; s += 8)
       if (s >= a && s <= end) at(M.shockSign, s, r + 0.36, 1.25).noShadow = true;
     if (hatch) hatchBox(view, c0, r + 0.3, c1, r + 1, 0.9, t);
+    // The glow: on the stretch of the pit nearest the hero.
+    const gx = Math.min(Math.max(hx + 0.4, c0 + 0.5), c1 - 0.5);
+    pickGlow(Math.hypot(gx - hx, bed - sim.hero.y), gx, bed, sparks > sparks0);
   }
+  placeGlow(view, t, flashes, strong);
+}
+
+/**
+ * Keeps the GLOW_SLOTS nearest pits of this frame (insertion into a fixed array).
+ * @param {number} d @param {number} x @param {number} bed @param {boolean} sparking
+ */
+function pickGlow(d, x, bed, sparking) {
+  if (d > PIT_GLOW.far) return;
+  let j = GLOW_SLOTS - 1;
+  if (!(d < GLOW_PICK[j * 4])) return;
+  for (; j > 0 && GLOW_PICK[(j - 1) * 4] > d; j--)
+    for (let k = 0; k < 4; k++) GLOW_PICK[j * 4 + k] = GLOW_PICK[(j - 1) * 4 + k];
+  GLOW_PICK[j * 4] = d;
+  GLOW_PICK[j * 4 + 1] = x;
+  GLOW_PICK[j * 4 + 2] = bed;
+  GLOW_PICK[j * 4 + 3] = sparking ? 1 : 0;
+}
+
+/**
+ * Moves the pit lights onto the picked pits (or out of reach) and adds them once to
+ * the stage's lights.
+ * @param {import('./scene.js').LevelView} view @param {number} t @param {boolean} flashes
+ * @param {boolean} strong
+ */
+function placeGlow(view, t, flashes, strong) {
+  const lights = /** @type {{lights?: unknown[]}} */ (/** @type {unknown} */ (view)).lights;
+  let any = false;
+  for (let j = 0; j < GLOW_SLOTS; j++) {
+    const L = pitLights[j];
+    const d = GLOW_PICK[j * 4];
+    if (d === Infinity) {
+      L.pos[1] = -1e4;
+      L.radius = 0;
+      continue;
+    }
+    any = true;
+    const x = GLOW_PICK[j * 4 + 1];
+    // Without « Flashs » the sparks are a slow amber pulse: the light never jumps.
+    const k =
+      pitGlowAt(x, t, flashes, flashes && GLOW_PICK[j * 4 + 3] > 0) *
+      (strong ? PIT_GLOW.strong : 1);
+    L.pos[0] = x;
+    L.pos[1] = GLOW_PICK[j * 4 + 2] + PIT_GLOW.lift;
+    L.pos[2] = PIT_GLOW.z;
+    L.radius = PIT_GLOW.radius + (strong ? 1 : 0);
+    L.color[0] = GLOW_RED[0] * k;
+    L.color[1] = GLOW_RED[1] * k;
+    L.color[2] = GLOW_RED[2] * k;
+  }
+  if (any && lights && lights.indexOf(pitLights[0]) < 0)
+    for (let j = 0; j < GLOW_SLOTS; j++) lights.push(pitLights[j]);
 }

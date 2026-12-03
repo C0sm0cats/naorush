@@ -24,8 +24,28 @@ const FRONT_Z = 1.4;
  * the top of the screen may show: a sliver under the HUD, never the sky above it.
  */
 const CEILING_SHOW = 0.45;
+/**
+ * Upright phones (GP-5): the lead grows with the hero's running speed, RUN_AHEAD
+ * seconds of travel more, up to RUN_REACH of the view's width ahead of the hero (the
+ * hero stays inside the screen); the camera's own lag behind a runner (speed /
+ * FOLLOW_RATE) is made up on top, so the landing of a running jump is in view at
+ * take-off. Back to the usual lead, smoothly, when the hero stops.
+ */
+const RUN_AHEAD = 0.12;
+const RUN_REACH = 0.38;
+/** How fast the camera closes on its target (1/s). */
+const FOLLOW_RATE = 6;
 /** Falls faster than any jump's own landing (tiles/s) make the camera look down. */
 const FALL_LOOK = 12;
+/**
+ * Before a jump, the bottom of a drop ahead (live cables, a long way down, the void;
+ * see dropAhead in world.js) is brought DROP_SPARE tiles above the bottom edge of the
+ * view (GP-6), the top edge staying DROP_HEAD tiles above the hero's feet; a drop too
+ * deep for that pulls the view back, by DROP_ZOOM at most, at that rim only.
+ */
+const DROP_SPARE = 0.9;
+const DROP_HEAD = 2.3;
+const DROP_ZOOM = 1.25;
 /**
  * Holding up or down, standing still: the camera pulls back by PEEK_ZOOM (so even
  * pinned under the ceiling or on the ground floor, more of the room shows) and looks
@@ -97,22 +117,41 @@ function ceilingCap(dist, low, bounds) {
 }
 
 /**
+ * Lead (tiles, signed) of an upright phone's follow camera over the hero (GP-5): the
+ * usual min(1.5, 30 % of the width) in the facing direction, plus RUN_AHEAD seconds of
+ * the running speed `run`, at most RUN_REACH of the width; plus the camera's lag behind
+ * that speed, so the view settles that far ahead of a runner.
+ * @param {number} visW @param {number} facing @param {number} run
+ */
+export function portraitLead(visW, facing, run) {
+  const reach = visW * RUN_REACH;
+  const lead = Math.max(
+    -reach,
+    Math.min(reach, facing * Math.min(1.5, visW * 0.3) + run * RUN_AHEAD),
+  );
+  return lead + run / FOLLOW_RATE;
+}
+
+/**
  * Camera target (centre of the view) for a framing, kept inside the building: the
  * top of the screen never rises above the ceiling (indoors), and a view taller than
  * the room is pinned under the ceiling (the extra goes below the floor, under the
  * touch pads); outdoors such a view is centred on the level. Upright phones lead
- * further ahead: min(1.5, 30 % of the view's width).
+ * further ahead, more for a runner ({@link portraitLead}).
  * @param {number} aspect @param {number} visH
  * @param {{x: number, y: number, facing: number, low?: number}} focus
  * @param {{w: number, h: number, sky?: number}} bounds
  * @param {number} [look] Extra vertical offset (tiles): negative looks down (falls).
  * @param {number} [hud] Tiles at the top of the view hidden under the HUD: the top of
  *   the screen may rise that much higher (under the HUD), up to the ceiling slab's top.
+ * @param {number} [run] Hero's horizontal speed (tiles/s, smoothed): upright phones lead
+ *   further ahead of a runner (GP-5).
  * @returns {[number, number]}
  */
-export function cameraTarget(aspect, visH, focus, bounds, look = 0, hud = 0) {
+export function cameraTarget(aspect, visH, focus, bounds, look = 0, hud = 0, run = 0) {
   const visW = visH * aspect;
-  const lead = focus.facing * (aspect < 1 ? Math.min(1.5, visW * 0.3) : Math.min(2.5, visW * 0.12));
+  const lead =
+    aspect < 1 ? portraitLead(visW, focus.facing, run) : focus.facing * Math.min(2.5, visW * 0.12);
   const x0 = visW / 2 - 0.5,
     x1 = bounds.w - visW / 2 + 0.5;
   const tx = x0 > x1 ? bounds.w / 2 : Math.max(x0, Math.min(x1, focus.x + lead));
@@ -138,6 +177,32 @@ export function fallLook(vy) {
 }
 
 /**
+ * Visible height for a hero `y` (feet) at the rim of a drop whose bottom is at `drop`
+ * (GP-6): the usual `baseH`, or taller (up to DROP_ZOOM times, never past the level)
+ * when the hero's head and the bottom do not both fit.
+ * @param {number | null | undefined} drop @param {number} y @param {number} baseH @param {number} levelH
+ */
+export function dropHeight(drop, y, baseH, levelH) {
+  if (drop === null || drop === undefined) return baseH;
+  return Math.max(
+    baseH,
+    Math.min(baseH * DROP_ZOOM, levelH + 1, y + DROP_HEAD - drop + DROP_SPARE),
+  );
+}
+
+/**
+ * How far down the camera looks (tiles, ≤ 0) so the bottom of a drop ahead, at world
+ * height `drop`, shows above the bottom edge of a view `visH` tiles tall centred on the
+ * usual follow target (`y` + 2.2), the hero's head kept in (GP-6). No drop: 0.
+ * @param {number | null | undefined} drop @param {number} y Followed height. @param {number} visH
+ */
+export function dropLook(drop, y, visH) {
+  if (drop === null || drop === undefined) return 0;
+  const most = visH / 2 + 2.2 - DROP_HEAD;
+  return Math.max(-most, Math.min(0, drop + visH / 2 - DROP_SPARE - (y + 2.2)));
+}
+
+/**
  * Follow camera: keeps the hero large (about a sixth of the screen height), leads
  * in the direction of travel, looks down on long falls and never shows outside
  * the building.
@@ -154,6 +219,10 @@ export class Camera {
     this.vy = 0;
     /** Last followed height (NaN: none yet). */
     this.fy = NaN;
+    /** Smoothed horizontal speed of the followed hero (tiles/s), for the lead (GP-5). */
+    this.vx = 0;
+    /** Last followed x (NaN: none yet). */
+    this.fx = NaN;
     // Per-frame storage: update() hands out these same objects every frame.
     this.proj = new Float32Array(16);
     this.view = new Float32Array(16);
@@ -173,14 +242,17 @@ export class Camera {
     this.dist = 4.1 / TAN;
     this.vy = 0;
     this.fy = NaN;
+    this.vx = 0;
+    this.fx = NaN;
   }
 
   /**
    * @param {number} dt
    * @param {number} aspect
-   * @param {{x: number, y: number, facing: number, visH?: number, low?: number, peek?: number}} focus
+   * @param {{x: number, y: number, facing: number, visH?: number, low?: number, peek?: number, drop?: number | null}} focus
    *   Hero centre and facing (visH: visible height override; low: 0–1, a low camera looking
-   *   up, for a director's entrance; peek: 1 / -1 to look up / down, see sim.js lookAround).
+   *   up, for a director's entrance; peek: 1 / -1 to look up / down, see sim.js lookAround;
+   *   drop: height of the bottom of a drop ahead to show before the jump, see world.js dropAhead).
    * @param {{w: number, h: number, sky?: number}} bounds Level size in tiles; `sky`: tiles of
    *   open sky above the level the camera may rise into (open-air stages, no ceiling), so a
    *   hero standing on the highest ledge still jumps in full view below the HUD.
@@ -191,7 +263,11 @@ export class Camera {
     const peek = follow ? Math.sign(focus.peek ?? 0) : 0;
     const levelH = bounds.h + (bounds.sky ?? 0);
     const baseH = viewHeight(aspect, levelH, focus);
-    const fitH = peek ? Math.max(baseH, Math.min(baseH * PEEK_ZOOM, levelH + 1)) : baseH;
+    // A drop ahead to show before the jump (GP-6), unless peeking.
+    const drop = follow && !peek ? focus.drop : null;
+    const fitH = peek
+      ? Math.max(baseH, Math.min(baseH * PEEK_ZOOM, levelH + 1))
+      : dropHeight(drop, focus.y, baseH, levelH);
     // Landscape follow only: the view grows by the HUD band (and a little spare) on top,
     // the bottom edge staying where it was.
     const band = follow && aspect >= 1 ? Math.min(HUD_MAX, Math.max(0, this.hud || 0)) : 0;
@@ -202,13 +278,22 @@ export class Camera {
       if (!follow || !(Math.abs(dy) < 1.5)) this.vy = 0;
       else this.vy += (dy / dt - this.vy) * (1 - Math.exp(-dt / 0.3));
       this.fy = follow ? focus.y : NaN;
+      const dx = focus.x - this.fx;
+      if (!follow || !(Math.abs(dx) < 1)) this.vx = 0;
+      else this.vx += (dx / dt - this.vx) * (1 - Math.exp(-dt / 0.1));
+      this.fx = follow ? focus.x : NaN;
     }
+    // Peeking wins; otherwise the deeper of a fall's look and a drop ahead's (GP-6).
+    const ahead = dropLook(drop, focus.y, fitH);
     const look =
-      fallLook(this.vy) + (peek > 0 ? PEEK_UP : peek < 0 ? -PEEK_DOWN : 0) + (visH - fitH) / 2;
-    const [tx, ty] = cameraTarget(aspect, visH, focus, bounds, look, visH * band);
-    const k = 1 - Math.exp(-dt * 6);
+      Math.min(fallLook(this.vy), ahead) +
+      (peek > 0 ? PEEK_UP : peek < 0 ? -PEEK_DOWN : 0) +
+      (visH - fitH) / 2;
+    const [tx, ty] = cameraTarget(aspect, visH, focus, bounds, look, visH * band, this.vx);
+    const k = 1 - Math.exp(-dt * FOLLOW_RATE);
     // On a long fall the camera also catches up faster, so the hero never sinks off the bottom.
-    const ky = 1 - Math.exp(-dt * (6 + Math.min(4, Math.max(0, -this.vy - FALL_LOOK) * 0.5)));
+    const ky =
+      1 - Math.exp(-dt * (FOLLOW_RATE + Math.min(4, Math.max(0, -this.vy - FALL_LOOK) * 0.5)));
     this.x += (tx - this.x) * k;
     this.y += (ty - this.y) * ky;
     // The followed hero never sinks off the bottom: down a pit or into the void, the

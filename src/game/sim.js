@@ -10,6 +10,7 @@ import {
   stepWave,
 } from './enemies.js';
 import {
+  HARDCORE_TRAPS,
   PERIOD,
   WET,
   sinceSpray,
@@ -32,8 +33,10 @@ import {
   HERO_STATS,
   TILE,
   blocked,
+  dropAhead,
   emit,
   hurt,
+  inCables,
   make,
   solid,
   standsIn,
@@ -41,7 +44,7 @@ import {
   touches,
 } from './world.js';
 
-export { DT, HERO, HERO_STATS, TILE, tileAt };
+export { DT, HERO, HERO_STATS, TILE, dropAhead, tileAt };
 
 /**
  * Deterministic platforming simulation, Prince of Persia / Rick Dangerous style:
@@ -77,8 +80,8 @@ const APEX_BAND = 1.6;
 const APEX_GRAVITY = 0.55;
 /** Holding up or down this long, standing still, makes the camera look that way. */
 export const PEEK_DELAY = 0.45;
-/** « Sans filet »: periodic traps and fuses run this much faster. */
-export const HARDCORE_TRAPS = 1.15;
+// « Sans filet »: periodic traps and fuses run HARDCORE_TRAPS× faster (defined in traps.js).
+export { HARDCORE_TRAPS };
 /** Traps whose own timers (fuses, wind-ups) speed up in « Sans filet ». */
 const FUSED = new Set(['loose', 'panel', 'chair']);
 /** Traps on a fixed cycle (see PERIOD). */
@@ -657,10 +660,9 @@ export function step(s, input) {
     for (let c = Math.floor(hero.x); c <= Math.floor(hero.x + HERO.w); c++) weigh(s, c, r);
   }
 
-  // Live cables under the feet or anywhere against the body (sides and top too).
-  for (let c = Math.floor(hero.x); c <= Math.floor(hero.x + HERO.w); c++)
-    for (let r = Math.floor(hero.y - 0.05); r <= Math.floor(hero.y + HERO.h - 0.05); r++)
-      if (tileAt(s, c, r) === TILE.HAZARD) hurt(s, hero, 'cables');
+  // Live cables against the hurt box (IN-15): a foot inside, the body against them or
+  // the weight on them; a toe over the edge of a pit or a brushed shoulder does no harm.
+  if (inCables(s, hero)) hurt(s, hero, 'cables');
   // Back on something firm: a later fall is no longer the trapdoor's doing.
   if (s.trapFall >= 0 && hero.state !== 'air' && s.time - s.trapFall > TRAP_GRACE) s.trapFall = -1;
   if (hero.y < -2) hurt(s, hero, s.trapFall >= 0 ? 'trapdoor' : 'void');

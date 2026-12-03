@@ -246,6 +246,99 @@ export function touches(hero, t, rx, ry) {
 }
 
 /**
+ * Forgiving contact (IN-15): the box that takes damage is smaller than the box that
+ * collides, the same for both heroes. A toe over live cables or the edge of a trap
+ * grazing a shoulder does no harm; a foot inside does.
+ * side: off each side; top: off the head; feet: how far a foot must sink into a tile
+ * (or under a thing's top) before it hurts.
+ */
+export const HURT_INSET = Object.freeze({ side: 0.12, top: 0.15, feet: 0.12 });
+
+/**
+ * Does a dangerous thing (centre x, base y, half extents rx / ry around y, as in
+ * {@link touches}) reach the hero's hurt box ({@link HURT_INSET})? For damage from
+ * traps and enemies; pickups, CR hits and bounces keep {@link touches}.
+ * @param {Hero} hero @param {Thing | {x: number, y: number}} t @param {number} rx @param {number} ry
+ */
+export function grazes(hero, t, rx, ry) {
+  const hx = hero.x + HERO.w / 2;
+  return (
+    Math.abs(t.x - hx) < rx + HERO.w / 2 - HURT_INSET.side &&
+    t.y + ry > hero.y + HURT_INSET.feet &&
+    t.y - ry < hero.y + HERO.h - HURT_INSET.top
+  );
+}
+
+/**
+ * Is the hero in live cables (IN-15)? Their hurt box ({@link HURT_INSET}) must reach
+ * into a cable tile: a foot HURT_INSET.feet deep, or the trimmed body against one; or
+ * their weight (the middle of the feet) rests on cables flush with the floor. A toe
+ * over the edge of a cable pit, or a shoulder brushing a tile, does no harm.
+ * @param {World} s @param {{x: number, y: number}} hero
+ */
+export function inCables(s, hero) {
+  const c1 = Math.floor(hero.x + HERO.w - HURT_INSET.side);
+  const r1 = Math.floor(hero.y + HERO.h - HURT_INSET.top);
+  for (let c = Math.floor(hero.x + HURT_INSET.side); c <= c1; c++)
+    for (let r = Math.floor(hero.y + HURT_INSET.feet); r <= r1; r++)
+      if (tileAt(s, c, r) === TILE.HAZARD) return true;
+  return tileAt(s, Math.floor(hero.x + HERO.w / 2), Math.floor(hero.y - 0.05)) === TILE.HAZARD;
+}
+
+/**
+ * Columns past the middle of the hero, in the facing direction, scanned for a drop
+ * (GP-6): DROP_REACH, plus DROP_RUN seconds of a runner's speed (a running jump
+ * carries further).
+ */
+const DROP_REACH = 3;
+const DROP_RUN = 0.35;
+/** A drop deeper than this (tiles) is shown before the jump even when it is safe (the roof). */
+const DROP_DEEP = 4;
+/** How far below the feet the view reaches over the void (no zoom needed on a PC). */
+const DROP_VOID = 5;
+
+/**
+ * Where the camera should look before a jump (GP-6): within DROP_REACH tiles of a rim
+ * (more for a runner), facing it, or right over the drop (riding a lift, hanging from a
+ * ledge, in the air over the pit), the height of what waits at the bottom: the top of
+ * live cables, the floor of a drop deeper than DROP_DEEP, or DROP_VOID tiles down (at
+ * most to the bottom of the map) over the void. Null when nothing there needs showing
+ * (a step down, a floor, a short hop).
+ * @param {World & {hero: Hero, onLift?: unknown}} s
+ * @returns {number | null} World height (tiles) to bring into the bottom of the view.
+ */
+export function dropAhead(s) {
+  const hero = s.hero;
+  if (hero.state === 'dead') return null;
+  const mid = hero.x + HERO.w / 2;
+  const top = Math.floor(hero.y - 0.01);
+  let best = null;
+  const reach = DROP_REACH + Math.abs(hero.vx) * DROP_RUN;
+  for (let i = 0; i <= reach; i++) {
+    const c = Math.floor(mid + hero.facing * i);
+    if (c < 0 || c >= s.w) break;
+    // A wall ahead at head height ends the scan: what lies past it is another room.
+    if (i > 0 && solid(s, c, top + 1)) break;
+    if (solid(s, c, top)) continue;
+    let r = top;
+    while (r >= 0 && !solid(s, c, r) && tileAt(s, c, r) !== TILE.HAZARD) r--;
+    // The void has no bottom: DROP_VOID tiles down is enough to tell it from a step.
+    const bottom =
+      r < 0
+        ? s.open
+          ? Math.max(-1, hero.y - DROP_VOID)
+          : null
+        : tileAt(s, c, r) === TILE.HAZARD
+          ? r + 0.5
+          : hero.y - (r + 1) > DROP_DEEP
+            ? r + 1
+            : null;
+    if (bottom !== null && (best === null || bottom < best)) best = bottom;
+  }
+  return best;
+}
+
+/**
  * Does someone or something standing at (centre x, feet y), `h` tall and
  * `rx` half wide, overlap the hero? Unlike {@link touches}, nothing below the
  * feet counts: a floor between them always separates them.

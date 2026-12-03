@@ -38,13 +38,13 @@ import { load, store } from './storage.js';
  */
 export const REFERENCE = {
   parking: { kevin: 48.2, charline: 40 },
-  lcp7: { kevin: 55.3, charline: 43.5 },
-  ts: { kevin: 114.4, charline: 107.4 },
-  copil: { kevin: 51.3, charline: 44.4 },
-  rooftop: { kevin: 122.3, charline: 112.4 },
-  intercontrat: { kevin: 52.4, charline: 41.5 },
-  pause: { kevin: 55.1, charline: 49.4 },
-  seminaire: { kevin: 58.7, charline: 47.2 },
+  lcp7: { kevin: 60.1, charline: 43.5 },
+  ts: { kevin: 114.1, charline: 107.5 },
+  copil: { kevin: 50.9, charline: 44.4 },
+  rooftop: { kevin: 123.4, charline: 113 },
+  intercontrat: { kevin: 54.8, charline: 40.2 },
+  pause: { kevin: 54.3, charline: 49.4 },
+  seminaire: { kevin: 54.1, charline: 48.4 },
 };
 
 /** Gold and silver: within these multiples of the reference time. */

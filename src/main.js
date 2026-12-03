@@ -41,7 +41,7 @@ import { BOARD_ZOOM, renderReaderPage } from './gfx/boards.js';
 import { POSTER_LIST, renderPoster } from './gfx/posters.js';
 import { Renderer } from './gfx/renderer.js';
 import { consultLength } from './game/boss.js';
-import { DT, HERO, TILE, createSim, step, tileAt } from './game/sim.js';
+import { DT, HERO, TILE, createSim, dropAhead, step, tileAt } from './game/sim.js';
 
 /**
  * NAO Rush entry point: loading → title (hero choice) → stage intro (dialogue) →
@@ -1306,6 +1306,7 @@ function frame(now) {
               y: h.y - touchLift,
               facing: h.facing,
               peek: h.peek,
+              drop: dropAhead(sim),
             });
   view.showcase = titleScene();
   if (screen !== 'title') document.body.classList.remove('title-out');
@@ -1383,6 +1384,10 @@ if (import.meta.env.DEV) {
   const nao = {
     get sim() {
       return sim;
+    },
+    /** The stage being played, however it was started (RV-10). */
+    get stageIndex() {
+      return stage;
     },
     get screen() {
       return screen;

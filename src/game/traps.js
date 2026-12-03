@@ -1,4 +1,16 @@
-import { DT, GRAVITY, HERO, TILE, emit, fallThing, hurt, make, solid, tileAt } from './world.js';
+import {
+  DT,
+  GRAVITY,
+  HERO,
+  HURT_INSET,
+  TILE,
+  emit,
+  fallThing,
+  hurt,
+  make,
+  solid,
+  tileAt,
+} from './world.js';
 
 /**
  * Rick Dangerous–style traps. Each one telegraphs (a shake, a rattle, a drip,
@@ -9,6 +21,25 @@ import { DT, GRAVITY, HERO, TILE, emit, fallThing, hurt, make, solid, tileAt } f
  */
 
 const LOOSE_DELAY = 0.45;
+/** Chair wobble before it rolls. */
+const WOBBLE = 0.45;
+
+/**
+ * « Sans filet »: periodic traps and fuses run this much faster (applied by the
+ * step loop of sim.js, which re-exports it).
+ */
+export const HARDCORE_TRAPS = 1.15;
+/** Shortest warning, in real seconds, before a trap can hurt (FEEL target 0.4 s, plus a step of rounding). */
+export const WARN_MIN = 0.4 + DT;
+
+/**
+ * Length of a warning in the trap's own clock (its fuse or its cycle phase). In
+ * « Sans filet » that clock runs {@link HARDCORE_TRAPS}× faster: a warning is cut
+ * short with it, but never below {@link WARN_MIN} real seconds.
+ * @param {Sim} s @param {number} span Warning length in normal mode.
+ */
+export const warnSpan = (s, span) =>
+  s.hardcore ? Math.max(span, WARN_MIN * HARDCORE_TRAPS) : span;
 /** A hidden trapdoor gives only a crack as warning: a little more time to react. */
 const HIDDEN_DELAY = 0.55;
 
@@ -18,10 +49,21 @@ export const PERIOD = { drawer: 2.8, sprinkler: 3.2, printer: 2.6, beamer: 3.4 }
 /** Phase of a periodic trap in seconds. @param {Sim} s @param {Thing} t @param {number} period */
 export const phaseOf = (s, t, period) => (s.time + (t.phase ?? 0)) % period;
 
-/** Does the hero's box overlap a rectangle? @param {Sim} s @param {number} x0 @param {number} y0 @param {number} x1 @param {number} y1 */
+/**
+ * Does the hero's hurt box (smaller than its collision box, IN-15: {@link HURT_INSET})
+ * overlap a rectangle? A trap's edge grazing a toe or a shoulder does no harm.
+ * @param {Sim} s @param {number} x0 @param {number} y0 @param {number} x1 @param {number} y1
+ */
 const overlaps = (s, x0, y0, x1, y1) => {
   const h = s.hero;
-  return h.state !== 'dead' && h.x < x1 && h.x + HERO.w > x0 && h.y < y1 && h.y + HERO.h > y0;
+  const { side, top, feet } = HURT_INSET;
+  return (
+    h.state !== 'dead' &&
+    h.x + side < x1 &&
+    h.x + HERO.w - side > x0 &&
+    h.y + feet < y1 &&
+    h.y + HERO.h - top > y0
+  );
 };
 
 /**
@@ -40,7 +82,7 @@ export function weigh(s, c, r) {
 
 /** @param {Sim} s @param {Thing} t */
 export function stepLoose(s, t) {
-  if (t.state === 'shaking' && t.t > (t.hidden ? HIDDEN_DELAY : LOOSE_DELAY)) {
+  if (t.state === 'shaking' && t.t > warnSpan(s, t.hidden ? HIDDEN_DELAY : LOOSE_DELAY)) {
     t.state = 'falling';
     s.tiles[t.x + Math.round(t.y) * s.w] = TILE.EMPTY;
     emit(s, t.hidden ? 'trapdoor' : 'collapse', t.x + 0.5, t.y + 1);
@@ -58,8 +100,8 @@ export function stepLoose(s, t) {
     if (t.y < -3) t.state = 'gone';
     const hero = s.hero;
     if (
-      Math.abs(hero.x + HERO.w / 2 - (t.x + 0.5)) < 0.75 &&
-      t.y < hero.y + HERO.h &&
+      Math.abs(hero.x + HERO.w / 2 - (t.x + 0.5)) < 0.75 - HURT_INSET.side &&
+      t.y < hero.y + HERO.h - HURT_INSET.top &&
       t.y > hero.y + 0.5
     )
       hurt(s, hero, 'panel', t.x + 0.5);
@@ -86,7 +128,11 @@ export function stepPanel(s, t) {
       t.state = 'broken';
       emit(s, t.variant === 'binders' ? 'binderFall' : 'smash', t.x + 0.5, t.y);
     } else t.y = ny;
-    if (Math.abs(hx - (t.x + 0.5)) < 0.75 && t.y < hero.y + HERO.h && t.y + 0.3 > hero.y)
+    if (
+      Math.abs(hx - (t.x + 0.5)) < 0.75 - HURT_INSET.side &&
+      t.y < hero.y + HERO.h - HURT_INSET.top &&
+      t.y + 0.3 > hero.y + HURT_INSET.feet
+    )
       hurt(s, hero, 'panel', t.x + 0.5);
   }
 }
@@ -201,7 +247,7 @@ export function stepChair(s, t) {
       emit(s, 'telegraph', t.x, t.y + 1);
     }
   } else if (t.state === 'wobble') {
-    if (t.t > 0.45) {
+    if (t.t > warnSpan(s, WOBBLE)) {
       t.state = 'rolling';
       t.vx = (t.dir ?? 1) * 6.5;
       emit(s, 'chairRoll', t.x, t.y + 0.5);
@@ -238,7 +284,7 @@ export function stepDrawer(s, t) {
   const k = phaseOf(s, t, PERIOD.drawer);
   const prev = t.state;
   let ext = 0;
-  if (k < 1.5) t.state = 'closed';
+  if (k < 1.9 - warnSpan(s, 0.4)) t.state = 'closed';
   else if (k < 1.9) t.state = 'rattle';
   else if (k < 2.6) {
     t.state = 'out';

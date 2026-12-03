@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { LEVELS } from '../src/data/levels/index.js';
-import { DT, HERO_STATS, createSim, step } from '../src/game/sim.js';
+import { DT, HERO_STATS, createSim, setHardcore, step } from '../src/game/sim.js';
 import { HERO, solid } from '../src/game/world.js';
 import { IDLE, fill, has, input, room, run, runUntil, sim } from './mechanics-kit.js';
 
@@ -322,9 +322,11 @@ describe('telegraphs', () => {
    * @param {string} danger Event that starts the danger.
    * @param {number} from First step a warning counts from: a cycling trap can start
    *   the stage halfway through its warning, which is no warning at all.
+   * @param {boolean} [hardcore] The "Sans filet" mode (traps run faster).
    */
-  function warning(def, danger, from) {
+  function warning(def, danger, from, hardcore = false) {
     const s = sim(def, 'kevin');
+    if (hardcore) setHardcore(s);
     s.assist = true;
     let warned = -1;
     for (let f = 1; f <= 60 * 8; f++) {
@@ -409,11 +411,12 @@ describe('telegraphs', () => {
   ];
 
   it('warns at least 0.4 s before any trap can hurt', () => {
-    for (const [name, def, danger, from] of TRAPS) {
-      const t = warning(def, danger, from);
-      note(`Télégraphie ${name}`, 'kevin', t);
-      expect(t, name).toBeGreaterThanOrEqual(0.4 - EPS);
-    }
+    for (const [name, def, danger, from] of TRAPS)
+      for (const hc of [false, true]) {
+        const t = warning(def, danger, from, hc);
+        note(`Télégraphie ${name}${hc ? ' (Sans filet)' : ''}`, 'kevin', t);
+        expect(t, `${name}${hc ? ' (Sans filet)' : ''}`).toBeGreaterThanOrEqual(0.4 - EPS);
+      }
   });
 
   it('shakes every ceiling panel of the game at least 0.4 s before it reaches a head', () => {
