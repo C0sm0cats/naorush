@@ -26,7 +26,7 @@ Chaque étape compte de 10 à 12 salles, avec ses bornes Chronotime, ses secrets
 | ![Comité de pilotage](docs/stage-copil.jpg)   | **4. Comité de pilotage.** Salle de crise, grande table du COPIL, amphi des KPI et ses vidéoprojecteurs, régie (sa vanne coupe les sprinklers), ascenseur de direction. Il faut faire valider le compte rendu.                                                                               |
 | ![Power UP Tour](docs/stage-rooftop.jpg)      | **5. Power UP Tour.** Le toit au coucher du soleil : une descente de quinze mètres depuis la cage d’escalier, puis le château d’eau, l’antenne relais, les panneaux solaires, l’héliport et cinq nacelles au-dessus du vide. Rodolphe attend à l’Espace VIP.                                 |
 
-Entre deux étapes de l’histoire, un court interlude (passable) montre le trajet de la semaine, l’horloge qui avance jusqu’à l’étape suivante, le compte à rebours avant les NAO de jeudi et une réplique du héros.
+Entre deux étapes de l’histoire, un court interlude (passable) montre le trajet de la semaine, l’horloge qui avance jusqu’à l’étape suivante, le compte à rebours avant les NAO de jeudi et une réplique du héros, pendant que l’étape suivante se construit en coulisses.
 
 ![Interlude entre le parking et l’open space : l’horloge, le compte à rebours avant les NAO, le trajet de la semaine et une réplique de Kévin](docs/interlude.jpg)
 
@@ -37,7 +37,7 @@ Entre deux étapes de l’histoire, un court interlude (passable) montre le traj
 | ![Julien](docs/boss-julien.jpg)     | **Julien, Directeur Technologies & Services Pays de la Loire.** Calme, précis, redoutable. Son écran de supervision s’allume à son entrée. Salves de slides KPI, baies serveurs qui descendent sur ton ombre (la supervision en enchaîne trois), câbles sous tension et fenêtre de maintenance où tout le sol s’allume sauf une zone. En deuxième phase, il bascule sur son site de secours : téléportation, répartition de charge et bascule de circuit. |
 | ![Rodolphe](docs/boss-rodolphe.jpg) | **Rodolphe, Directeur Région Ouest.** Le grand show du Power UP Tour, son nom en lettres lumineuses : slides en éventail (et un rappel qui tombe dans les trous du premier), sauts qui font trembler la scène, projecteurs qui frappent au sol. En deuxième phase, la tournée régionale à toute allure, aller et retour. Puis le grand final : le projecteur te suit, les slides pleuvent, la scène tremble deux fois.                                    |
 
-Un duel dure un peu plus d’une minute. Chaque attaque est annoncée au sol au moins 0,6 s avant de toucher, et l’arène change avec le combat : en deuxième phase, deux marches apparaissent (des baies qui montent du faux plancher chez Julien, des structures qui descendent des cintres chez Rodolphe) pour prendre de la hauteur au-dessus des attaques au sol. Quand un directeur consulte PRIMO, sa garde tombe (un compte à rebours s’affiche) : c’est le moment de lui envoyer un compte rendu. Une fois convaincu, il signe l’enveloppe : tout le monde gagne.
+Un duel dure un peu plus d’une minute. Chaque attaque est annoncée au sol au moins 0,6 s avant de toucher, et l’arène change avec le combat : en deuxième phase, deux marches apparaissent (des baies qui montent du faux plancher chez Julien, des structures qui descendent des cintres chez Rodolphe) pour prendre de la hauteur au-dessus des attaques au sol ; le directeur qui se tient là où elles montent fait un pas de côté, sans te heurter, et les structures te repoussent au lieu de te traverser. Quand un directeur consulte PRIMO, sa garde tombe (un compte à rebours s’affiche) : c’est le moment de lui envoyer un compte rendu. Une fois convaincu, il signe l’enveloppe : tout le monde gagne.
 
 ## Les étapes bonus
 
@@ -75,11 +75,11 @@ Chacun a ses propres répliques, dans les dialogues comme dans les interludes.
 | Pause                           | Échap                      | Start        | ❚❚     |
 | Retour dans les menus           | Échap                      | B            | Fermer |
 
-**Chrono à découpes.** À l’entrée de chaque salle, une pastille « ⏱ 0:22,5 » donne ton temps de la salle et le compare à ton meilleur passage. Il faut donc deux passages d’une même étape pour voir une comparaison ; les résultats ajoutent alors une ligne « Salle par salle ».
+**Chrono à découpes.** À l’entrée de chaque salle, une pastille « ⏱ 0:22,5 » donne ton temps de la salle et le compare à ton meilleur passage. Il faut donc deux passages d’une même étape pour voir une comparaison ; les résultats ajoutent alors une ligne « Salle par salle ». Un temps à égalité s’affiche en gris (« ±0,0 s ») ; tant que ton record n’est pas plus rapide que la route de référence, la pastille compare à celle-ci (« réf. »).
 
-**Post-it d’entraide.** Quand tu repars au badge, le héros dit ce qui l’y a renvoyé et un post-it jaune marque l’endroit. Le toast de mort nomme la cause : câbles, vide, chute ou trappe. À essayer : au parking, les câbles vers la colonne 83. Les fosses à câbles sont lisibles de loin, avec leurs étincelles (une lueur lente à la place des flashs si l’option Flashs est coupée).
+**Post-it d’entraide.** Quand tu repars au badge, le héros dit ce qui l’y a renvoyé et un post-it jaune marque l’endroit. Le toast de mort nomme la cause : câbles, vide, chute ou trappe. À essayer : au parking, les câbles vers la colonne 83. Les fosses à câbles sont lisibles de loin : étincelles, lueur rouge au bord et deux voyants rouges sur le mur de la plus proche (une lueur lente à la place des flashs si l’option Flashs est coupée).
 
-Badge aux bornes Chronotime : en cas de pépin, tu repars de là. Les ramettes de papier rechargent les comptes rendus, les cafés rendent un cœur. Chaque piège prévient (une secousse, un voyant, une goutte) et se répète à l’identique au deuxième essai. Gare aux flaques signalées par un panneau jaune et au sol sous les sprinklers : ça glisse, il faut freiner plus tôt. La progression est sauvegardée à chaque étape, et en pause la musique passe en attente téléphonique.
+Badge aux bornes Chronotime : en cas de pépin, tu repars de là. Les ramettes de papier rechargent les comptes rendus, les cafés rendent un cœur. Chaque piège prévient (une secousse, un voyant, une goutte), avec une marque au sol là où ça va tomber (poussière sous une dalle de plafond, anneau sous un arroseur), et se répète à l’identique au deuxième essai. Un orteil ou une épaule qui effleure un stagiaire ou un piège ne blesse pas, et après chaque badge tu as une seconde de course libre. Gare aux flaques signalées par un panneau jaune et au sol sous les sprinklers : ça glisse, il faut freiner plus tôt. La progression est sauvegardée à chaque étape, et en pause la musique passe en attente téléphonique.
 
 ## Pour rejouer
 
@@ -102,7 +102,7 @@ Badge aux bornes Chronotime : en cas de pépin, tu repars de là. Les ramettes d
 - **Sous-titres des sons** : chaque bruit d’alerte s’écrit entre crochets, du côté d’où il vient (« [Imprimante qui chauffe →] »).
 - **Astuces à tes touches** : les conseils nomment les touches que tu as choisies, les boutons de ta manette ou ceux de l’écran tactile.
 - **Lecteurs d’écran** : dialogues, interludes et cœurs annoncés (« 3 cœurs sur 4 »), menus étiquetés ; Tab reste dans la fenêtre ouverte.
-- **Mobile** : en portrait, une caméra plus serrée, un héros plus grand et une vue qui anticipe les chutes ; en paysage, les messages tiennent sur une ligne.
+- **Mobile** : en portrait, une caméra plus serrée, un héros plus grand et une vue qui anticipe les chutes ; en paysage, les messages tiennent sur une ligne. Sur tous les écrans, la caméra regarde vers le bas au bord d’une fosse profonde et monte quand une dalle de plafond se met à trembler ; le bandeau d’aide se pousse hors d’un danger.
 - **Menus** : utilisables entièrement au clavier, à la manette ou au doigt. Sur mobile, on peut glisser d’un bouton à l’autre sans lever le doigt.
 - **Installation** : le jeu s’installe comme une application (PWA). Tout est mis en cache dès l’installation : il reste jouable hors ligne, et une mise à jour remplace la version entière d’un coup.
 
