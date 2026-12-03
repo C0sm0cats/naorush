@@ -188,6 +188,63 @@ describe.each(LEVELS)('$name', (level) => {
     });
   });
 
+  it('lets a hero walk onto a lift resting level with the ledge it docks at', () => {
+    // JN-9: a deck at either end of its run beside a ledge at its height (touching it or one
+    // tile off) looks like a bridge: walking on from the ledge's edge ends riding it, never
+    // dropped through the gap into the cables.
+    const IDLE = { left: false, right: false, up: false, down: false, jump: false, fire: false };
+    const probe = createSim(level, 'kevin');
+    /** @type {number[]} */
+    const floors = [TILE.SOLID, TILE.LOOSE, TILE.CRATE];
+    /** @type {number[]} */
+    const walls = [TILE.SOLID, TILE.CRATE];
+    (level.lifts ?? []).forEach((l, li) => {
+      const w = l.w ?? 2;
+      const period = l.period ?? 5;
+      for (const [end, at] of [
+        [l.y, 0],
+        [l.top, period / 2],
+      ]) {
+        if (!Number.isInteger(end)) continue;
+        for (const side of [-1, 1]) {
+          // Only a deck over a gap: one resting on a floor is walked under harmlessly.
+          const near = Math.floor(side > 0 ? l.x + w - 1e-6 : l.x);
+          if (floors.includes(tileAt(probe, near, end - 1))) continue;
+          const first = side > 0 ? Math.ceil(l.x + w - 1e-6) : Math.floor(l.x) - 1;
+          const c = [first, first + side].find(
+            (k, i) =>
+              !walls.includes(tileAt(probe, first, end)) &&
+              (i === 0 || !floors.includes(tileAt(probe, first, end - 1))) &&
+              floors.includes(tileAt(probe, k, end - 1)) &&
+              !walls.includes(tileAt(probe, k, end)) &&
+              !walls.includes(tileAt(probe, k, end + 1)),
+          );
+          if (c === undefined) continue;
+          for (const hero of HEROES) {
+            const sim = createSim(level, hero);
+            sim.doorOpen = true;
+            while (sim.time < at + 2 * period - 1 / 120) step(sim, IDLE);
+            const deck = sim.things.filter((t) => t.kind === 'lift')[li];
+            Object.assign(sim.hero, {
+              x: side > 0 ? c + 0.02 : c + 1 - HERO.w - 0.02,
+              y: end,
+              vx: 0,
+              vy: 0,
+              state: 'ground',
+              invuln: 0,
+            });
+            sim.onLift = null;
+            for (let i = 0; i < 90 && sim.onLift !== deck && !sim.deaths; i++)
+              step(sim, { ...IDLE, left: side > 0, right: side < 0 });
+            const why = `lift ${l.x} at ${end}, from the ledge at x ${c}, ${hero}`;
+            expect(sim.deaths, why).toBe(0);
+            expect(sim.onLift === deck && sim.hero.state === 'ground', why).toBe(true);
+          }
+        }
+      }
+    });
+  });
+
   it('keeps every row the same width', () => {
     // Twelve rows at least: an open stage may rise higher (the rooftop's stairwell tower).
     expect(level.map.length).toBeGreaterThanOrEqual(12);

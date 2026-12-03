@@ -68,7 +68,7 @@ La salle serveurs, de nuit : nacelles au-dessus des câbles, faux plancher piég
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 | Accueil T&S | La nacelle qui monte au badge | Nacelle (bulle), sans danger dessous | Rien | Le badge est en haut d’un bloc, derrière un muret qui arrête la course | Toute la salle | — |
-| 1 | Fosse à câbles | Traverser la fosse en nacelle | Ne pas traîner sur les dalles (bulle) | Deux nacelles à contretemps et un îlot de dalles au-dessus des câbles (la seconde accoste le bloc d’arrivée), dalle de plafond sur ce bloc | L’îlot cède sous les pieds | Le plot fixe au bout de l’îlot, où attendre la seconde nacelle | — |
+| 1 | Fosse à câbles | Traverser la fosse en nacelle | Ne pas traîner sur les dalles (bulle) | Deux nacelles à contretemps et un îlot de dalles au-dessus des câbles (la seconde accoste le bloc d’arrivée), dalle de plafond sur ce bloc | L’îlot cède sous les pieds | Le plot fixe au bout de l’îlot (deux cases, la seconde nacelle y accoste au ras en bas de course), où l’attendre | — |
 | 2 | Baies serveurs | Dessus ou dessous des baies | — | Deux sprinklers sur le dessus | Café dans la niche | Badge x 59 | Kévin : niche fermée par des cartons sous les baies (x 53) |
 | 3 | Allée froide | Sauter de baie en baie | — | Fosses de câbles sous deux sprinklers | — | Sur les baies | — |
 | 4 | Supervision | La salle de supervision, la plus chargée | — | Collègue, tiroir, sprinkler, trappe cachée au-dessus des câbles | ⚠️ Première visio du jeu, au milieu de six dangers, sans bulle ni démonstration | — | Charline : sur la passerelle de supervision (x 90, y 8) |
@@ -121,7 +121,7 @@ La finale de l’histoire, à ciel ouvert : trous dans la toiture, nacelles au-d
 | 0 | Cage d’escalier | Descendre la cage d’escalier jusqu’au toit | Le palier du bas cède, chute d’une case : sur le toit, les dalles sont fragiles | Rien | — | Toute la salle | — |
 | 1 | Sortie de secours | Le premier trou dans la toiture | Le vide renvoie au badge (bulle) | Câbles devant un bloc de clim, fauteuil au bord du trou | — | Badge x 20, au pied de la cage : sept cases de course libre avant les câbles | Charline : café et secret sur une clim en hauteur (x 39, y 8) |
 | 2 | Toiture technique | Des clims comme pierres de gué | La nacelle (bulle) | Trappe cachée au bord du trou après le fauteuil, sauts de clim en clim au-dessus du vide puis d’une tranchée de câbles (x 48–49) | La nacelle dépose sur un palier, une marche sous la terrasse (x 58–59) | Badge x 54 | — |
-| 3 | Terrasse haute | La terrasse, puis les nacelles au-dessus du grand vide | Les nacelles à contretemps (bulle) | Collègue et visio sur la terrasse, trois nacelles | Le grand vide de 15 cases | Le sol avant les nacelles | Kévin : niche sous la terrasse, derrière les cartons, sous un sprinkler (x 65) |
+| 3 | Terrasse haute | La terrasse, puis les nacelles au-dessus du grand vide | Les nacelles à contretemps (bulle) | Collègue et visio sur la terrasse, trois nacelles (la première accoste au ras du toit) | Le grand vide de 15 cases | Le sol avant les nacelles | Kévin : niche sous la terrasse, derrière les cartons, sous un sprinkler (x 65) |
 | 4 | Allée des parasols | L’arrivée des nacelles | — | Trappe cachée au-dessus du vide, fauteuil, flaque devant la visio | La trappe est juste après le badge | Badge x 92 | — |
 | 5 | Toit végétalisé | Le jardin arrosé : dessus ou dessous la pergola | — | Visio, stagiaire au bord d’un trou, trois sprinklers, dalles, fauteuil | Deux routes | — | — |
 | 6 | Château d’eau | Un îlot entre deux trous sous l’arrosage | — | L’îlot cède au milieu, deux sprinklers, fauteuil en haut | On ne peut pas attendre sur l’îlot | Badge x 117, sous le bout de la pergola : une seconde de course avant le premier trou | — |
@@ -143,10 +143,10 @@ Le plateau de l’intercontrat : étagères à escalader, ascenseurs et tickets 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 | Accueil | L’arrivée sur le plateau | — | Aspirateur | Tickets sur l’étagère du haut | Toute la salle | — |
-| 1 | La fosse | Deux ascenseurs au-dessus des câbles | — | Tiroir au bord, fosse, ascenseurs de hauteurs différentes | — | — | — |
+| 1 | La fosse | Deux ascenseurs au-dessus des câbles | — | Tiroir au bord, fosse, ascenseurs de hauteurs différentes (le premier accoste au ras du bord) | — | — | — |
 | 2 | Coin formation | Douze tickets et un sprinkler | — | Fauteuil, sprinkler | — | Badge x 48 | Charline : rebord haut (x 45, y 8) |
 | 3 | Plateau des consultants | Deux ponts de dalles au-dessus des câbles | — | Dalles mortelles, fauteuil | — | Badge x 78 | — |
-| 4 | L’escalier des étagères | Monter par trois ascenseurs | — | Ascenseurs au-dessus des câbles | Café au sommet | Le sommet | — |
+| 4 | L’escalier des étagères | Monter par trois ascenseurs | — | Ascenseurs au-dessus des câbles (le premier accoste au ras du plateau) | Café au sommet | Le sommet | — |
 | 5 | Salle des entretiens | Deux visios entre les box d’entretien | — | Invitations à sauter | — | Sur les box | — |
 | 6 | Salle e-learning | Deux fauteuils entre les postes | — | Fauteuils, sprinkler | — | — | — |
 | 7 | Bibliothèque | Dessus ou dessous des étagères | — | Sprinkler, stagiaire | — | Sur les étagères | Kévin : niche derrière les cartons (x 145) |
