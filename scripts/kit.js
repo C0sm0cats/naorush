@@ -16,7 +16,10 @@
 // (PC 16/9 and upright phone 9/19.5, the game's real camera) and warned 0.4 s before
 // (tests/kit/witness.js): a table by stage and hero, and a direct link for each death that
 // was not witnessed. `deaths --witness` adds the same columns to the deaths by room.
-// Both take `--slice` (play the plan room by room, `--slice-time=120` s per room: short
+// `deaths` marks a peak with ◆ (DF-13): over twice the mean and at least a death a run,
+// on three runs or more.
+// Both take `--slice` (play the plan room by room, `--slice-time=120` s per room, or twice
+// the plan's time there when longer (a duel, QA-9): short
 // searches of `--slice-nodes=60000` nodes, the roof in minutes, DF-11; `--progress` prints
 // each stretch on stderr) and cache the solver's plan on disk
 // (`--plan-cache=<dir>`, default the temporary folder; `--no-cache`).
@@ -195,7 +198,8 @@ function playRuns(index, hero, deadline, watch) {
         // A stretch's searches reach the next room only: a small budget each.
         maxNodes: num('slice-nodes', 60000),
         seed: seed + k * 1000 + sl.room,
-        maxTime: num('slice-time', 120),
+        // At least twice the plan's own time: a duel alone lasts longer than 120 s (QA-9).
+        maxTime: Math.max(num('slice-time', 120), (2 * sl.inputs.length) / 60),
         plan: sl.inputs,
         goal: sl.goal,
         onStep: w?.onStep,
@@ -289,6 +293,9 @@ const commands = {
           perRun: Math.round((r.deaths / per) * 100) / 100,
           vsMean: mean ? Math.round((r.deaths / mean) * 10) / 10 : 0,
           causes: r.causes,
+          // A peak (DF-13, as `peakRooms` of tests/level.test.js): over twice the mean and
+          // at least a death a run, on three runs or more.
+          peak: played >= 3 && r.deaths > 2 * mean && r.deaths / per >= 1,
           ...(watch
             ? { unwitnessed: set.seen.filter((w) => w.room === room && !w.ok).length }
             : {}),
@@ -331,7 +338,7 @@ const commands = {
             (watch ? pad(r.unwitnessed, 8) : '') +
             `${Object.entries(/** @type {Record<string, number>} */ (r.causes))
               .map(([c, n]) => `${c} ${n}`)
-              .join(', ')} · ${r.name}`,
+              .join(', ')} · ${r.peak ? '◆ ' : ''}${r.name}`,
         );
     }
     if (opt('json')) out(JSON.stringify(report, null, 1));

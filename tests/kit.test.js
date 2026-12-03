@@ -268,4 +268,25 @@ describe('targeting kit (IN-0)', () => {
     expect(late).toMatchObject({ won: false, status: 'time' });
     expect(late.log.at(-1)?.type).toBe('time');
   });
+
+  it('replans a duel from its middle with the boss stages’ budget (QA-9, Julien phase 2)', () => {
+    // `deaths --slice` used to end every T&S run `stuck 9`: off its plan in the duel, the
+    // bot searched with a stretch's small budget and toward the stretch's goal, a measure
+    // blind to the boss's hearts. Here, from the middle of the fight with no plan, the
+    // stretch's budget (20 000 nodes) used to find nothing; ≈ 25 s a hero.
+    const stage = stageOf('ts').index;
+    for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
+      const s = loadStage(stage, hero);
+      setBossPhase(s, 2);
+      const exit = s.things.find((t) => t.kind === 'exit');
+      const goal = {
+        x: exit?.x ?? 0,
+        y: exit?.y ?? 0,
+        done: (/** @type {import('../src/game/sim.js').Sim} */ t) => t.won,
+      };
+      const o = { goal, seed: 1, reaction: 0, jitter: 0, maxNodes: 20000, searchBudget: 20000 };
+      const run = bot(s, { ...o, maxTime: 120 });
+      expect(run.status, hero).toBe('won');
+    }
+  }, 180_000);
 });

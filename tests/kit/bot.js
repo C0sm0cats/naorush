@@ -27,6 +27,19 @@ import { IDLE, journal, roomOf } from './index.js';
  * @property {number} [maxTime] Gives up after this much game time (s, default 900): status `time`.
  * @property {number} [maxNodes] Search budget of a full plan (default 200 000; 500 000 is
  *   what `tests/level.test.js` gives boss stages).
+ * @property {number} [duelSlip] In a duel, the share of inputs held with the reaction
+ *   time and jitter above (default 0.005); the others are held as planned: the fight is
+ *   learned by heart. Played sloppily throughout, Julien's fight is never won (QA-9: 13
+ *   deaths in 400 s with half the jitter, every drift costing the dearest search); at
+ *   0.005, three seeds out of three win in 1 to 124 s.
+ * @property {number} [duelDrift] How far (tiles) the hero may drift from the plan in a
+ *   duel before it replans (default 0.75, as anywhere: looser, a stale plan walks into
+ *   the next attack).
+ * @property {number} [bossNodes] Search budget of a full plan from the middle of a duel
+ *   (default 500 000, the boss stages' budget): a duel only moves on with the fight, so
+ *   off its path the bot replans from the current instant, whatever `maxNodes` (QA-9).
+ * @property {number} [bossBudget] Nodes those duel searches may explore together, apart
+ *   from `searchBudget` (default 2 × `bossNodes`).
  * @property {number} [repairNodes] Search budget to get back on the path (default 12 000).
  * @property {number} [maxReplans] Full searches allowed after the first (default 12).
  * @property {number} [maxRetries] Failures at one spot (since the last checkpoint) before
@@ -167,12 +180,16 @@ export function bot(s, o = {}) {
   const random = rng(o.seed ?? 1);
   const reaction = Math.round((o.reaction ?? 0.12) * 60);
   const jitter = o.jitter ?? 2;
+  const duelSlip = o.duelSlip ?? 0.005;
+  const duelDrift = o.duelDrift ?? 0.75;
   const maxTime = s.time + (o.maxTime ?? 900);
   const maxNodes = o.maxNodes ?? 200000;
   const repairNodes = o.repairNodes ?? 12000;
   const maxReplans = o.maxReplans ?? 12;
   const maxRetries = o.maxRetries ?? 8;
   const searchBudget = o.searchBudget ?? 4 * maxNodes;
+  const bossNodes = o.bossNodes ?? 500000;
+  const bossBudget = o.bossBudget ?? 2 * bossNodes;
   const deadline = o.deadline ?? Infinity;
   /** Out of game time, or past the safety net in real time. */
   const late = () => s.time >= maxTime || performance.now() > deadline;
@@ -187,6 +204,13 @@ export function bot(s, o = {}) {
   let repairs = 0;
   let replans = 0;
   let explored = 0;
+  let duelExplored = 0;
+  /** In a fight that is not won yet: the plan can only be patched by a new one. */
+  const duel = () => s.bossActive && !s.bossDone;
+  const bossThing = s.things.find((t) => t.kind === 'boss');
+  /** In the fight, or in its room before it: only a plan through the fight gets on. */
+  const fight = () =>
+    duel() || Boolean(bossThing && !s.bossDone && roomOf(s.hero.x) === roomOf(bossThing.x));
   /** @type {BotStatus | null} */
   let status = null;
   const goal = o.goal;
@@ -202,10 +226,13 @@ export function bot(s, o = {}) {
   };
   /** A search within what is left of the run's budget. @param {Parameters<typeof solve>[1]} so */
   const search = (so = {}) => {
-    const left = searchBudget - explored;
+    // A duel's searches draw on their own budget (QA-9): the stretch's is sized for rooms.
+    const inFight = fight();
+    const left = inFight ? bossBudget - duelExplored : searchBudget - (explored - duelExplored);
     if (left <= 0 || late()) return null;
     const found = solve(s, { ...so, maxNodes: Math.min(so.maxNodes ?? maxNodes, left) });
     explored += found.explored;
+    if (inFight) duelExplored += found.explored;
     return found;
   };
 
@@ -213,7 +240,15 @@ export function bot(s, o = {}) {
   const replan = () => {
     if (replans > maxReplans) return false;
     replans++;
-    const found = search({ maxNodes, goal });
+    // By a boss not beaten yet, from this very instant with the boss stages' budget, and
+    // toward the exit rather than the stretch's goal (QA-9): a search toward a goal only
+    // measures the distance to it, while the exit's measure counts the boss's hearts, the
+    // only way through the fight. Its plan reaches the goal on the way (`play` stops there).
+    const inFight = fight();
+    const found = search({
+      maxNodes: inFight ? Math.max(maxNodes, bossNodes) : maxNodes,
+      goal: inFight ? undefined : goal,
+    });
     if (!found?.won) return false;
     adopt(found.inputs);
     return true;
@@ -324,6 +359,22 @@ export function bot(s, o = {}) {
   };
 
   /**
+   * After a lost fight, back to the first plan's first point on the floor, from the badge
+   * (often before the arena, too far for {@link repair}): the fight starts again on the
+   * way there, as it did when the plan met it (the point is reached with its gate shut).
+   */
+  const rejoin = () => {
+    const j = points.findIndex((w) => w.state === 'ground');
+    if (j < 0) return false;
+    const found = toPoint(j, repairNodes * 2);
+    if (!found?.won) return false;
+    repairs++;
+    for (const r of runsOf(found.inputs)) play(r.n, r.input);
+    next = j + 1;
+    return true;
+  };
+
+  /**
    * A new way past the spot where it keeps failing: a fresh search from here to the
    * first point of the plan a few tiles beyond it, then the rest of the plan. The bot
    * follows it like any plan, imprecisely: it can still fail there.
@@ -380,17 +431,24 @@ export function bot(s, o = {}) {
 
   if (o.plan) adopt(o.plan);
   else replan();
+  // The plan from the start: a lost fight starts over from the top, where it is right again.
+  const first = { runs, points };
 
   while (runs.length && !won() && !late()) {
     if (s.hero.state === 'dead') {
       const at = { x: s.hero.x, y: s.hero.y };
       const n = failAt(at, true);
+      // The fight starts over with the boss as the first plan met it (QA-9).
+      const lost = duel();
+      if (lost) [runs, points, next] = [first.runs, first.points, 0];
       // Back at the badge, then back onto the path.
       while (s.hero.state === 'dead') advance(IDLE);
       if (n > maxRetries) {
         status = 'loop';
         break;
       }
+      // From a badge before the arena, back to where the first plan enters it.
+      if (lost && nearest() < 0 && rejoin()) continue;
       if (!recover(n, at)) break;
       continue;
     }
@@ -400,22 +458,28 @@ export function bot(s, o = {}) {
     }
     const run = runs[next];
     const after = runs[next + 1];
-    let n = run.n + Math.round((random() * 2 - 1) * jitter);
+    // (Outside a duel, no extra draw: the seeds replay the runs they did before.)
+    const sloppy = !duel() || random() < duelSlip;
+    let n = run.n + (sloppy ? Math.round((random() * 2 - 1) * jitter) : 0);
     // A late press: the input before it lasts longer.
     const press =
       after && ((after.input.jump && !run.input.jump) || (after.input.fire && !run.input.fire));
-    if (press) n += Math.round(random() * reaction);
+    if (press && sloppy) n += Math.round(random() * reaction);
     play(Math.max(1, n), run.input);
     // (`play` moved the hero on: a fresh read, not the narrowed one from the loop's top.)
     if (won() || isDead(s) || s.time >= maxTime) continue;
     const w = points[next];
     next++;
+    // In a duel, a dodge in the air where the plan stood (or the reverse) is still the same
+    // dodge; a drift of more than `duelDrift` costs a new plan (QA-9).
+    const loose = duel() && w.progress === progress(s);
+    const tol = loose ? duelDrift : 0.75;
     const off =
-      Math.abs(w.x - s.hero.x) > 0.75 ||
-      Math.abs(w.y - s.hero.y) > 0.75 ||
-      w.state !== s.hero.state ||
+      Math.abs(w.x - s.hero.x) > tol ||
+      Math.abs(w.y - s.hero.y) > tol ||
+      (!loose && w.state !== s.hero.state) ||
       w.progress !== progress(s) ||
-      !inPhase(s, w.lifts, 0.75);
+      (!loose && !inPhase(s, w.lifts, 0.75));
     if (!off) continue;
     const at = { x: s.hero.x, y: s.hero.y };
     const failures = failAt(at, false);
