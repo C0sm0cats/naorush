@@ -14,8 +14,9 @@ import {
   consultLength,
   hitBoss,
 } from '../src/game/boss.js';
+import { setBossPhase } from '../src/app/devlinks.js';
 import { HERO, createSim, step } from '../src/game/sim.js';
-import { DT, TILE, hurt, make, solid } from '../src/game/world.js';
+import { DT, HURT_INSET, TILE, blocked, hurt, make, solid } from '../src/game/world.js';
 import { IDLE, has, input, room, run, runUntil, sim, throwCr } from './mechanics-kit.js';
 
 /**
@@ -959,5 +960,188 @@ describe('fight staging', () => {
     expect(near(bossLights(TS, dark, 0), dark)).toBe(true);
     const lit = createSim(ROOFTOP, 'charline');
     expect(near(bossLights(ROOFTOP, lit, 0), lit)).toBe(false);
+  });
+});
+
+/**
+ * The riser on its way (not yet set, or leaving) whose block the hero's box
+ * cuts into, if any.
+ * @param {Sim} s
+ */
+function riserInHero(s) {
+  const h = s.hero;
+  return risers(s).find((t) => {
+    if (t.state === 'set') return false;
+    const ox = Math.min(h.x + HERO.w, t.x + (t.w ?? 2)) - Math.max(h.x, t.x);
+    const oy = Math.min(h.y + HERO.h, t.y) - Math.max(h.y, t.y - 1);
+    return ox > 0.02 && oy > 0.02;
+  });
+}
+
+describe('risers on their way (QA)', () => {
+  /** @type {[string, typeof TS][]} */
+  const arenas = [
+    ['a truss never comes down through a jumping hero', ROOFTOP],
+    ['a rack never rises through a hero who jumps or walks into it', TS],
+  ];
+  it.each(arenas)('%s', (_, level) => {
+    for (const hero of /** @type {const} */ (['kevin', 'charline']))
+      for (const col of RISERS[level.boss?.id ?? 'techServicesDirector'].cols)
+        for (const [from, dir] of [
+          [-2.4, 1],
+          [-1.2, 1],
+          [3.4, -1],
+          [2.2, -1],
+        ])
+          for (const hop of [true, false]) {
+            const s = createSim(level, hero);
+            setBossPhase(s, 2);
+            const b = s.things.find((t) => t.kind === 'boss');
+            if (!b) throw new Error('no boss');
+            const [x0] = arenaFloor(s, b);
+            Object.assign(s.hero, {
+              x: x0 + col + from,
+              y: b.y0 ?? b.y,
+              vx: 0,
+              vy: 0,
+              invuln: 1e9,
+            });
+            const go = input(dir > 0 ? { right: true, jump: hop } : { left: true, jump: hop });
+            for (let f = 0; f < 120; f++) {
+              step(s, f % 40 < 20 ? go : IDLE);
+              const r = riserInHero(s);
+              expect(
+                r,
+                `${hero} from ${from} frame ${f}: hero ${s.hero.x.toFixed(2)},${s.hero.y.toFixed(2)} in riser ${r?.x},${r?.y.toFixed(2)}`,
+              ).toBeUndefined();
+            }
+          }
+  });
+});
+
+describe('arena fuzz', () => {
+  /** Seeded PRNG (mulberry32). @param {number} seed */
+  const prng = (seed) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+  const RUNS = 4;
+  const PLAY = 60 * 6;
+  const FROZEN = 60 * 15;
+  const cases = [TS, ROOFTOP].flatMap((level) => {
+    const id = level.boss?.id ?? 'techServicesDirector';
+    return /** @type {const} */ (['kevin', 'charline']).flatMap((hero) =>
+      Array.from({ length: PATTERNS[id].phases.length + 1 }, (_, i) => ({
+        level,
+        hero,
+        phase: i + 1,
+      })),
+    );
+  });
+
+  it.each(cases)(
+    '$level.name, $hero, phase $phase: nobody in a riser, no NaN, never frozen, always won',
+    ({ level, hero, phase }) => {
+      for (let run = 0; run < RUNS; run++) {
+        const seed = phase * 1000 + run * 7 + (hero === 'kevin' ? 0 : 500) + level.name.length;
+        const rnd = prng(seed);
+        const s = createSim(level, hero);
+        setBossPhase(s, phase);
+        const b = s.things.find((t) => t.kind === 'boss');
+        if (!b) throw new Error('no boss');
+        s.hero.invuln = 1e9;
+        const at = () => `seed ${seed}, t ${s.time.toFixed(2)} s`;
+        let still = 0;
+        let last = '';
+        /** One frame, every invariant checked after it. @param {import('../src/game/sim.js').Input} inp */
+        const tick = (inp) => {
+          step(s, inp);
+          const h = s.hero;
+          for (const v of [h.x, h.y, h.vx, h.vy, b.x, b.y])
+            expect(Number.isFinite(v), `NaN, ${at()}`).toBe(true);
+          expect(riserInHero(s), `hero in a riser, ${at()}`).toBeUndefined();
+          expect(
+            blocked(s, h.x, h.y + 0.01, HERO.w, HERO.h - 0.02),
+            `hero in a wall, ${at()}`,
+          ).toBe(false);
+          if (b.alive !== false && !s.bossDone)
+            for (const r of risers(s))
+              expect(
+                b.x + 0.4 > r.x &&
+                  b.x - 0.4 < r.x + (r.w ?? 2) &&
+                  b.y < r.y - 0.02 &&
+                  b.y + bossHeight(s) > r.y - 1 + 0.02,
+                `director in a riser, ${at()}`,
+              ).toBe(false);
+          const now = `${b.state}|${b.x.toFixed(3)}|${b.y.toFixed(3)}`;
+          still = now === last ? still + 1 : 0;
+          last = now;
+          expect(still, `director frozen in ${b.state}, ${at()}`).toBeLessThan(FROZEN);
+        };
+        // Random play: runs, hops, throws, held for a random few frames each.
+        for (let f = 0; f < PLAY;) {
+          const r = rnd();
+          const inp = input({
+            left: r < 0.35,
+            right: r > 0.65,
+            jump: rnd() < 0.45,
+            down: rnd() < 0.08,
+            fire: rnd() < 0.2,
+          });
+          for (let k = 4 + Math.floor(rnd() * 20); k > 0 && f < PLAY; k--, f++) tick(inp);
+        }
+        // Then a plain player always wins the phase (the next phase's case takes it
+        // from there): he keeps 2 to 4.5 tiles off the director, hops what blocks
+        // him, comes down from anything higher than a riser, and throws at every consult.
+        const floor = b.y0 ?? b.y;
+        const [x0, x1] = arenaFloor(s, b);
+        for (let f = 0; !s.bossDone && (b.phase ?? 1) === phase; f++) {
+          expect(f, `phase not won after 2 min, ${at()}`).toBeLessThan(60 * 120);
+          s.ammo = 9;
+          const h = s.hero;
+          const hx = h.x + HERO.w / 2;
+          const want = Math.sign(b.x - hx) || 1;
+          const dist = Math.abs(b.x - hx);
+          const away = b.x - x0 > x1 - b.x ? -1 : 1;
+          const high = h.state === 'ground' && h.y > floor + 1.05;
+          const go = high || dist > 4.5 ? want : dist < 2 ? away : 0;
+          const aiming = b.state === 'consult' && !s.things.some((t) => t.kind === 'cr');
+          if (go)
+            tick(
+              input({
+                [go > 0 ? 'right' : 'left']: true,
+                jump: f % 30 < 12 && Math.abs(h.vx) < 1,
+              }),
+            );
+          else if (aiming && h.facing !== want)
+            tick(input(want > 0 ? { right: true } : { left: true }));
+          else tick(aiming && f % 2 === 0 ? input({ fire: true }) : IDLE);
+        }
+      }
+    },
+  );
+});
+
+describe('the director’s touch (QA)', () => {
+  it('spares feet that only brush the top of his head', () => {
+    for (const level of [TS, ROOFTOP]) {
+      /** Hero dropped over the director's head, feet `d` above its top. @param {number} d */
+      const over = (d) => {
+        const s = createSim(level, 'kevin');
+        setBossPhase(s, 1);
+        const b = s.things.find((t) => t.kind === 'boss');
+        if (!b) throw new Error('no boss');
+        expect(['idle', 'convinced', 'sign']).not.toContain(b.state);
+        const y = b.y + bossHeight(s) - d;
+        Object.assign(s.hero, { x: b.x - HERO.w / 2, y, vx: 0, vy: 0, invuln: 0 });
+        const hearts = s.hero.hearts;
+        step(s, IDLE);
+        return s.hero.hearts < hearts || s.hero.vx !== 0;
+      };
+      expect(over(HURT_INSET.feet * 0.5), level.name).toBe(false);
+      expect(over(0.6), level.name).toBe(true);
+    }
   });
 });

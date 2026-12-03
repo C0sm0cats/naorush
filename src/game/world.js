@@ -350,6 +350,21 @@ export function standsIn(hero, t, rx, h) {
 }
 
 /**
+ * {@link standsIn} for damage (QA-6): does an enemy standing at (centre x, feet y),
+ * `h` tall and `rx` half wide, reach the hero's hurt box ({@link HURT_INSET})? A
+ * shoulder grazing an intern or a visio does no harm; a step inside does.
+ * @param {Hero} hero @param {{x: number, y: number}} t @param {number} rx @param {number} h
+ */
+export function hurtsIn(hero, t, rx, h) {
+  const hx = hero.x + HERO.w / 2;
+  return (
+    Math.abs(t.x - hx) < rx + HERO.w / 2 - HURT_INSET.side &&
+    t.y + h > hero.y + HURT_INSET.feet &&
+    t.y < hero.y + HERO.h - HURT_INSET.top
+  );
+}
+
+/**
  * Gravity for things that walk or roll on the floor: when the floor under their
  * centre goes (a slab gives way, boxes are knocked out), they drop like the hero
  * would, and are lost in live cables or the void.

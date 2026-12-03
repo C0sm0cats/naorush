@@ -10,6 +10,7 @@ import {
   fallThing,
   grazes,
   hurt,
+  hurtsIn,
   knock,
   make,
   solid,
@@ -243,7 +244,7 @@ export function stepIntern(s, t) {
       Object.assign(t, { state: 'walk', t: 0, vx: Math.sign(t.vx) * INTERN_WALK });
   }
   // Legs, body and the pile of files: a jump has to clear more than the knees.
-  if (standsIn(hero, t, 0.3, INTERN_HURT)) knock(s, hero, t.x, 'intern');
+  if (hurtsIn(hero, t, 0.3, INTERN_HURT)) knock(s, hero, t.x, 'intern');
 }
 
 /**
@@ -280,7 +281,13 @@ export function stepVacuum(s, t) {
     hero.fallFrom = hero.y;
     Object.assign(t, { state: 'spring', t: 0 });
     emit(s, 'vacuumBounce', t.x, t.y + 0.3);
-  } else if (hero.y < t.y + 0.25 && t.state !== 'spring') knock(s, hero, t.x, 'vacuum');
+  } else if (
+    hero.y < t.y + 0.25 &&
+    t.state !== 'spring' &&
+    // The lid bounces off the whole collision box; it hurts only inside the hurt box (QA-6).
+    Math.abs(hx - t.x) < 0.35 + HERO.w / 2 - HURT_INSET.side
+  )
+    knock(s, hero, t.x, 'vacuum');
 }
 
 /** Project manager on a video call: sends meeting invites down the corridor. @param {Sim} s @param {Thing} t */
@@ -308,7 +315,7 @@ export function stepVisio(s, t) {
     t.state = 'idle';
     t.t = 0;
   }
-  if (standsIn(hero, t, 0.3, VISIO_HURT)) knock(s, hero, t.x, 'visio');
+  if (hurtsIn(hero, t, 0.3, VISIO_HURT)) knock(s, hero, t.x, 'visio');
 }
 
 /** Meeting invite and paper projectiles fly flat; KPI slides arc. @param {Sim} s @param {Thing} t */

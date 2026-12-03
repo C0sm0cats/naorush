@@ -464,6 +464,61 @@ describe('the bottom of a drop shows before the jump (GP-6)', () => {
     const plain = settle(PC, { x: 40, y: 8, facing: 1, visH: 9 });
     expect(shot.cam.y).toBeCloseTo(plain.cam.y, 6);
   });
+
+  it('turning round at a rim does not swing the view more than a tile', () => {
+    // Every rim of every stage where the hero, facing out, sees a drop to show (QA-8):
+    // settled facing it, then turned round on the spot (and back), the view stays put,
+    // even with a shallower drop behind; walking away from the rim, it comes back up.
+    let rims = 0;
+    for (const L of LEVELS) {
+      const s = sim(L);
+      const bounds = { w: s.w, h: s.h, sky: L.theme === 'rooftop' ? 4 : 0 };
+      for (let y = 1; y < s.h; y++)
+        for (let col = 1; col < s.w - 1; col++) {
+          if (!solid(s, col, y - 1) || solid(s, col, y) || solid(s, col, y + 1)) continue;
+          for (const side of [1, -1]) {
+            if (solid(s, col + side, y - 1) || solid(s, col + side, y)) continue;
+            const x = col + 0.5 + side * 0.2;
+            const place = (/** @type {number} */ hx, /** @type {number} */ facing) => {
+              Object.assign(s.hero, { x: hx - HERO.w / 2, y, vx: 0, vy: 0, facing });
+              s.hero.state = 'ground';
+              return { x: hx, y, facing, drop: dropAhead(s) };
+            };
+            const back = place(x, -side);
+            const out = place(x, side);
+            if (out.drop === null) continue;
+            // A ledge with a drop each side: the deeper one shows (settle on it first).
+            if (back.drop !== null && back.drop < out.drop) continue;
+            rims++;
+            const tag = `${L.id} rim ${col},${y} facing ${side}`;
+            const cam = new Camera();
+            cam.snap(x, y);
+            for (let i = 0; i < 240; i++) cam.update(1 / 60, PC, out, bounds);
+            const y0 = cam.y;
+            const h0 = visible(cam);
+            let worst = 0;
+            // Turned round for 2 s, then facing the drop again for 2 s.
+            for (const focus of [back, out])
+              for (let i = 0; i < 120; i++) {
+                cam.update(1 / 60, PC, focus, bounds);
+                worst = Math.max(worst, Math.abs(cam.y - y0), Math.abs(visible(cam) - h0));
+              }
+            expect(worst, tag).toBeLessThanOrEqual(1);
+            // Four tiles back from the rim, the drop is let go.
+            const away = place(x - side * 4, -side);
+            if (away.drop !== null) continue;
+            const flat = new Camera();
+            flat.snap(away.x, y);
+            for (let i = 0; i < 240; i++) {
+              cam.update(1 / 60, PC, away, bounds);
+              flat.update(1 / 60, PC, away, bounds);
+            }
+            expect(cam.y, `${tag}: let go`).toBeCloseTo(flat.y, 2);
+          }
+        }
+    }
+    expect(rims).toBeGreaterThanOrEqual(40);
+  });
 });
 
 describe('an upright phone leads a runner further (GP-5)', () => {

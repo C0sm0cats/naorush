@@ -47,6 +47,13 @@ const DROP_SPARE = 0.9;
 const DROP_HEAD = 2.3;
 const DROP_ZOOM = 1.25;
 /**
+ * A drop once in view is kept (QA-8) while the hero stays within DROP_KEEP tiles of
+ * where it was last seen, at the same height (DROP_KEEP_Y): turning round at a rim
+ * does not swing the view up and back down; walking away, jumping or falling lets go.
+ */
+const DROP_KEEP = 1.5;
+const DROP_KEEP_Y = 0.5;
+/**
  * Holding up or down, standing still: the camera pulls back by PEEK_ZOOM (so even
  * pinned under the ceiling or on the ground floor, more of the room shows) and looks
  * PEEK_UP tiles up or PEEK_DOWN tiles down (down to the bottom of a shaft).
@@ -233,6 +240,8 @@ export class Camera {
      * on a low landscape screen (0 elsewhere): the follow camera frames under it (AV-6).
      */
     this.hud = 0;
+    /** The drop kept in view (QA-8): its height and where the hero last saw it (x NaN: none). */
+    this.held = { drop: NaN, x: NaN, y: NaN };
   }
 
   /** @param {number} x @param {number} y */
@@ -244,6 +253,34 @@ export class Camera {
     this.fy = NaN;
     this.vx = 0;
     this.fx = NaN;
+    this.held.x = NaN;
+  }
+
+  /**
+   * The drop to show (QA-8): the one ahead, or else (or if deeper) the last one seen
+   * while the hero has not left its rim ({@link DROP_KEEP}); none outside the follow
+   * camera.
+   * @param {boolean} follow @param {boolean} peek
+   * @param {{x: number, y: number, drop?: number | null}} focus
+   * @returns {number | null}
+   */
+  keepDrop(follow, peek, focus) {
+    const held = this.held;
+    if (!follow) held.x = NaN;
+    if (!follow || peek) return null;
+    const drop = focus.drop ?? null;
+    const near = Math.abs(focus.x - held.x) < DROP_KEEP && Math.abs(focus.y - held.y) < DROP_KEEP_Y;
+    // Near the rim, the deeper drop wins: on a ledge with a drop on each side, turning
+    // round keeps the deeper one in view.
+    if (near && (drop === null || held.drop < drop)) return held.drop;
+    if (drop === null) {
+      held.x = NaN;
+      return null;
+    }
+    held.drop = drop;
+    held.x = focus.x;
+    held.y = focus.y;
+    return drop;
   }
 
   /**
@@ -263,8 +300,8 @@ export class Camera {
     const peek = follow ? Math.sign(focus.peek ?? 0) : 0;
     const levelH = bounds.h + (bounds.sky ?? 0);
     const baseH = viewHeight(aspect, levelH, focus);
-    // A drop ahead to show before the jump (GP-6), unless peeking.
-    const drop = follow && !peek ? focus.drop : null;
+    // A drop ahead to show before the jump (GP-6), unless peeking; kept at its rim (QA-8).
+    const drop = this.keepDrop(follow, peek !== 0, focus);
     const fitH = peek
       ? Math.max(baseH, Math.min(baseH * PEEK_ZOOM, levelH + 1))
       : dropHeight(drop, focus.y, baseH, levelH);

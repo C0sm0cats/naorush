@@ -1,4 +1,16 @@
-import { DT, GRAVITY, HERO, TILE, emit, hurt, knock, make, solid } from './world.js';
+import {
+  DT,
+  GRAVITY,
+  HERO,
+  HURT_INSET,
+  TILE,
+  blocked,
+  emit,
+  hurt,
+  knock,
+  make,
+  solid,
+} from './world.js';
 
 /**
  * Boss duels. Both directors run a scripted sequence of telegraphed attacks,
@@ -481,6 +493,33 @@ function heroOn(s, t, floor) {
 }
 
 /**
+ * A riser on its way is as hard as a set one: a hero who meets its block at
+ * `y` (a truss coming down on a jump, a rack rising beside him, a head under a
+ * waiting truss) is pushed out the shortest free way, on top (where its deck
+ * catches him), under it (a bump on the head), or aside.
+ * @param {Sim} s @param {Thing} t @param {number} y
+ */
+function pushOut(s, t, y) {
+  const h = s.hero;
+  if (h.state === 'dead' || s.onLift === t) return;
+  const w = t.w ?? 2;
+  const ways = [
+    { d: y - h.y, x: h.x, y },
+    { d: h.y + HERO.h - (y - 1), x: h.x, y: y - 1 - HERO.h },
+    { d: h.x + HERO.w - t.x, x: t.x - HERO.w - 0.001, y: h.y },
+    { d: t.x + w - h.x, x: t.x + w + 0.001, y: h.y },
+  ];
+  if (ways.some((o) => o.d <= 1e-4)) return;
+  const out = ways.sort((a, b) => a.d - b.d).find((o) => !blocked(s, o.x, o.y, HERO.w, HERO.h));
+  if (!out) return;
+  if (out.y > h.y) h.vy = Math.max(0, h.vy);
+  if (out.y < h.y) h.vy = Math.min(0, h.vy);
+  if (out.x !== h.x) h.vx = 0;
+  h.x = out.x;
+  h.y = out.y;
+}
+
+/**
  * Moves the risers: in until they settle (a truss waits above the hero's head,
  * a rack lifts him), out once the director is convinced and nobody stands on them.
  * @param {Sim} s @param {Thing} boss @param {number} floor
@@ -520,6 +559,7 @@ function stepRisers(s, boss, floor) {
       if (up ? y <= floor : y >= floor + RIG) t.alive = false;
     }
     t.y0 = t.y1 = y;
+    if (t.alive && t.state !== 'set') pushOut(s, t, y);
   }
   if (s.things.some((t) => isRiser(t) && !t.alive)) {
     if (s.onLift && !s.onLift.alive) s.onLift = null;
@@ -798,7 +838,12 @@ export function stepBoss(s, b) {
   stepRisers(s, b, floor);
   // Walking into a director pushes you back.
   const busy = b.state === 'idle' || b.state === 'convinced' || b.state === 'sign';
-  if (!busy && hero.state !== 'dead' && Math.abs(hx - b.x) < 0.6 && hero.y < b.y + bossHeight(s)) {
+  if (
+    !busy &&
+    hero.state !== 'dead' &&
+    Math.abs(hx - b.x) < 0.6 &&
+    hero.y + HURT_INSET.feet < b.y + bossHeight(s)
+  ) {
     if (s.onLift) s.onLift = null;
     knock(s, hero, b.x, 'boss');
   }

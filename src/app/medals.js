@@ -37,14 +37,14 @@ import { load, store } from './storage.js';
  * @type {Record<string, Record<HeroId, number>>}
  */
 export const REFERENCE = {
-  parking: { kevin: 45, charline: 39.7 },
-  lcp7: { kevin: 60.1, charline: 43.2 },
-  ts: { kevin: 114.1, charline: 107.5 },
-  copil: { kevin: 56, charline: 44.2 },
-  rooftop: { kevin: 123.4, charline: 113 },
+  parking: { kevin: 44.2, charline: 39.7 },
+  lcp7: { kevin: 60.4, charline: 41.8 },
+  ts: { kevin: 116.4, charline: 103.7 },
+  copil: { kevin: 51.4, charline: 44.1 },
+  rooftop: { kevin: 123.4, charline: 114.4 },
   intercontrat: { kevin: 54.8, charline: 40.2 },
-  pause: { kevin: 54.3, charline: 49.4 },
-  seminaire: { kevin: 51.9, charline: 46.8 },
+  pause: { kevin: 52.6, charline: 49.1 },
+  seminaire: { kevin: 51.8, charline: 48.2 },
 };
 
 /** Gold and silver: within these multiples of the reference time. */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as world from '../src/game/world.js';
 import { HERO } from '../src/game/world.js';
+import { stepIntern, stepVacuum, stepVisio } from '../src/game/enemies.js';
 import { IDLE, fill, has, input, room, run, runUntil, sim } from './mechanics-kit.js';
 
 /**
@@ -83,5 +84,40 @@ describe('forgiving contact (IN-15)', () => {
       expect(r.ok, hero).toBe(true);
       expect(r.events.find((e) => e.type === 'death')?.cause, hero).toBe('cables');
     }
+  });
+
+  it('a shoulder grazing an intern or a visio does no harm, a step inside does', () => {
+    /** The enemies that hurt on contact: map mark, half width, step, idle state. */
+    const ENEMIES = /** @type {const} */ ([
+      ['i', 0.3, stepIntern, { state: 'notice', vx: 0 }],
+      ['z', 0.3, stepVisio, { state: 'idle', t: 0 }],
+      ['v', 0.35, stepVacuum, { state: 'walk', vx: 0 }],
+    ]);
+    const { HURT_INSET } = world;
+    for (const hero of HEROES)
+      for (const [mark, rx, stepIt, idle] of ENEMIES)
+        for (const [overlap, harmed] of /** @type {const} */ ([
+          [0.06, false],
+          [HURT_INSET.side + 0.06, true],
+        ])) {
+          const s = sim(
+            room(20, [
+              ['S', 3, 3],
+              [mark, 10, 3],
+            ]),
+            hero,
+          );
+          const t = s.things.find((k) => ['intern', 'visio', 'vacuum'].includes(k.kind));
+          if (!t) throw new Error(`no ${mark}`);
+          Object.assign(t, idle);
+          // The hero's right edge reaches `overlap` into the enemy's side.
+          Object.assign(s.hero, { x: t.x - rx - HERO.w + overlap, y: 3, vx: 0, vy: 0 });
+          s.hero.invuln = 0;
+          const hearts = s.hero.hearts;
+          stepIt(s, t);
+          expect(s.hero.hearts < hearts, `${hero} ${mark} overlap ${overlap.toFixed(2)}`).toBe(
+            harmed,
+          );
+        }
   });
 });
