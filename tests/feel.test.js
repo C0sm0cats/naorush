@@ -475,6 +475,8 @@ describe('feedback', () => {
     note('Entrée → retour', 'kevin', 'même pas');
   });
 
-  it.todo('displayed latency (input → frame) ≤ 3 frames: production build in a browser');
-  it.todo('stage loading ≤ 1.0 s or hidden by the interlude: production build in a browser');
+  // Measured in a browser on the production build (`?perf`), not here:
+  // displayed latency (input → frame) ≤ 3 frames: e2e/perf.spec.js « draws a jump within
+  // 3 frames of the key » (GP-8); stage loading hidden by the interlude: « goes from the
+  // interlude to play without a loading screen longer than 0.2 s » (GP-7).
 });

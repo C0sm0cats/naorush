@@ -216,8 +216,47 @@ const LOADING_TIPS = [
   'Le défi du jour change à minuit. Partage ton score avec tes collègues !',
 ];
 
+/**
+ * GP-7: the next stage's scene, built while the interlude plays (the diorama in the
+ * worker) and adopted by loadStage, so no loading screen follows the interlude.
+ * @type {{i: number, hero: 'kevin'|'charline', view: LevelView, done: boolean} | null}
+ */
+let prepared = null;
+
+/** Starts building stage `i` for the current hero, unless it is already on its way. @param {number} i */
+function prepareStage(i) {
+  if (prepared?.i === i && prepared.hero === heroId) return;
+  prepared?.view.dispose();
+  const next = {
+    i,
+    hero: heroId,
+    view: new LevelView(renderer.gl, createSim(LEVELS[i], heroId), LEVELS[i]),
+    done: false,
+  };
+  next.view.ready.then(() => (next.done = true));
+  prepared = next;
+}
+
 /** Rebuilds the scene when the stage changes; restarts the simulation either way. @param {number} i */
 async function loadStage(i) {
+  const ahead = prepared;
+  prepared = null;
+  const adopt =
+    ahead?.i === i && ahead.hero === heroId && (i !== stage || view.levelId !== LEVELS[i].id);
+  if (ahead && !adopt) ahead.view.dispose();
+  else if (ahead) {
+    // Built during the interlude: the loading screen shows only if it is not done yet.
+    if (!ahead.done) {
+      $('loadingTip').textContent = LOADING_TIPS[Math.floor(Math.random() * LOADING_TIPS.length)];
+      show('loading');
+      await ahead.view.ready;
+    }
+    stage = i;
+    level = LEVELS[i];
+    view.dispose();
+    view = ahead.view;
+    lighting = lightingFor(level);
+  }
   if (i !== stage || view.levelId !== LEVELS[i].id) {
     // Building a stage takes a moment: show the loading screen first, with a tip.
     $('loadingTip').textContent = LOADING_TIPS[Math.floor(Math.random() * LOADING_TIPS.length)];
@@ -424,6 +463,10 @@ $('next').onclick = () => {
   if (!interludeFor(LEVELS[from], LEVELS[from + 1], heroId)) return go();
   show('interlude');
   interlude.play(LEVELS[from], LEVELS[from + 1], heroId, reducedMotion).then(go);
+  // GP-7: build the next stage meanwhile, once the interlude's first frame is up.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => screen === 'interlude' && prepareStage(from + 1)),
+  );
 };
 // Replaying keeps the daily challenge going.
 $('again').onclick =
@@ -1338,6 +1381,9 @@ function frame(now) {
     ? title.lighting(lighting, t, heroId)
     : bossLighting(level, sim, t, lighting, prefs.flash);
   renderer.render(cam, lit, view.items(sim, t, particles.list), view.sprites, { flash });
+  // GP-8: `?perf` names the hero state just drawn, so a test can time key → image.
+  if (renderer.perf && document.body.dataset.hero !== sim.hero.state)
+    document.body.dataset.hero = sim.hero.state;
   // Messages count down on every screen; first-time tips check this frame's camera.
   hud.tick(dt, cam.viewProj);
   if (titleWarmup > 0 && --titleWarmup === 0) {
