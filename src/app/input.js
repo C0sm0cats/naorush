@@ -27,6 +27,9 @@ const KEYMAP = /** @type {Record<string, string>} */ ({
   Enter: 'confirm',
 });
 
+/** Held through a screen change: running on is harmless, a jump or a CR fired by surprise is not. */
+const KEEP_HELD = new Set(['left', 'right', 'down']);
+
 /** Actions a player can rebind, with the default key shown in the options. */
 export const ACTIONS = /** @type {const} */ ({
   left: 'ArrowLeft',
@@ -46,22 +49,32 @@ const BIND_KEY = 'naorush.keys';
  * @type {Map<string, string>}
  */
 export const layout = new Map();
+/** Codes the browser's layout map named: key presses never overwrite them. @type {Set<string>} */
+const mapped = new Set();
+/** Takes the browser's layout map. @param {Iterable<[string, string]>} map */
+export function setLayoutMap(map) {
+  for (const [code, key] of map) {
+    layout.set(code, key);
+    mapped.add(code);
+  }
+}
 if (typeof navigator !== 'undefined')
   /** @type {any} */ (navigator).keyboard
     ?.getLayoutMap?.()
-    .then((/** @type {Map<string, string>} */ map) => {
-      // The browser's map is the reference: it wins over keys learned from presses.
-      for (const [code, key] of map) layout.set(code, key);
-    })
+    // The browser's map is the reference: it wins over keys learned from presses.
+    .then(setLayoutMap)
     .catch(() => {});
 
 /**
  * Learns what a key prints from a key press, when the layout map did not say. A press with
- * Maj, AltGr, Ctrl or Meta prints something else (« 1 » for « & », « € » for « E »): ignored.
- * @param {Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>} e
+ * Maj, Verr. Maj, AltGr, Ctrl or Meta prints something else (« 1 » for « & », « € » for « E »):
+ * ignored. A later plain press corrects a learned key (the player switched layouts).
+ * @param {Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'> &
+ *   {getModifierState?: (key: string) => boolean}} e
  */
 export function learnKey(e) {
-  if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || layout.has(e.code)) return;
+  if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || mapped.has(e.code)) return;
+  if (e.getModifierState?.('CapsLock')) return;
   if (e.key && [...e.key].length === 1 && e.key !== ' ') layout.set(e.code, e.key);
 }
 
@@ -414,11 +427,16 @@ export class Input {
     this.counts.clear();
   }
 
+  /**
+   * A screen change: one-shot presses are dropped, and a key or button still held
+   * (Space on the last dialogue line) is ignored until pressed again, except the
+   * directions: a run held through the last line goes on in play.
+   */
   clear() {
-    this.held.clear();
+    for (const k of this.held) if (!KEEP_HELD.has(k)) this.held.delete(k);
     this.taps.clear();
     this.counts.clear();
-    this.keys.clear();
-    this.padBlocked = new Set(this.padHeld);
+    for (const c of this.keys) if (!KEEP_HELD.has(this.actionFor(c) ?? '')) this.keys.delete(c);
+    this.padBlocked = new Set([...this.padHeld].filter((k) => !KEEP_HELD.has(k)));
   }
 }

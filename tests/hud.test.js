@@ -126,7 +126,8 @@ Object.assign(globalThis, {
   },
 });
 
-const { Hud, agree, deathLine, keyLine } = await import('../src/app/hud.js');
+const { DEATH_CAUSES, Hud, agree, deathLine, keyLine } = await import('../src/app/hud.js');
+const { LETHAL } = await import('../src/game/world.js');
 const { autoRoll, readingOrder, renderChapters, renderCredits, renderTrophies, trapTab } =
   await import('../src/app/menus.js');
 const { buildResults, gapText, readMedal, renderResults, secretsFound } =
@@ -246,7 +247,29 @@ describe('death toasts', () => {
   });
 });
 
+describe('death texts', () => {
+  it('every death text is reachable', () => {
+    // RV-9: only a cause that sends back to the badge shows a death toast.
+    expect(DEATH_CAUSES.length).toBeGreaterThan(0);
+    for (const cause of DEATH_CAUSES) expect(LETHAL.has(cause), cause).toBe(true);
+    for (const cause of LETHAL) expect(deathLine(cause)).not.toBe(deathLine(undefined));
+  });
+});
+
 describe('hearts', () => {
+  it('stays quiet on a new stage after losing hearts', () => {
+    // RV-2: a stage ended at 2/4; the next one starts at 4/4, nothing was lost.
+    const hud = new Hud();
+    hud.setStage({ id: 'parking', keyLabel: 'Badge', bottle: false });
+    hud.update(0, sim({ maxHearts: 4, hero: { hearts: 4, x: 10, y: 1 } }), LEVEL, {});
+    hud.update(0, sim({ maxHearts: 4, hero: { hearts: 2, x: 10, y: 1 } }), LEVEL, {});
+    expect(hud.heartsLive.textContent).toBe('2 cœurs sur 4');
+    hud.setStage({ id: 'ts', keyLabel: 'Badge', bottle: false });
+    hud.update(0, sim({ maxHearts: 4, hero: { hearts: 4, x: 10, y: 1 } }), LEVEL, {});
+    expect(hud.heartsLive.textContent).toBe('');
+    expect(hud.hearts.getAttribute('aria-label')).toBe('4 cœurs sur 4');
+  });
+
   it('a lost heart is said aloud, not the full stock at the start', () => {
     const hud = new Hud();
     hud.update(0, sim({ maxHearts: 4, hero: { hearts: 4, x: 10, y: 1 } }), LEVEL, {});
@@ -761,6 +784,82 @@ describe('Chronotime splits', () => {
     expect(hud.split.hidden).toBe(true);
   });
 
+  it('announces a split through a live region', () => {
+    // RV-3: an aria-label on a plain div that appears is never read out.
+    saved['naorush.splits'] = JSON.stringify({ 'copil:kevin': record(copil.rooms.length) });
+    const hud = new Hud();
+    hud.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false });
+    const s = runner(8);
+    at(hud, s);
+    expect(hud.splitLive.textContent).toBe('');
+    at(hud, s, 1, 9.2);
+    expect(hud.splitLive.getAttribute('aria-live')).toBe('polite');
+    expect(/** @type {any} */ (hud.splitLive).parent).toBe(document.body);
+    expect(hud.splitLive.textContent).toBe('En avance sur ton record : −0,8 s');
+    // Without a record: the run time, said too.
+    const fresh = new Hud();
+    saved['naorush.splits'] = '{}';
+    fresh.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false });
+    const t = runner(8);
+    at(fresh, t);
+    at(fresh, t, 1, 22.5);
+    expect(fresh.splitLive.textContent).toBe('Temps de course à l’entrée de la salle : 0:22,5');
+  });
+
+  it('calls a tie a tie', () => {
+    // RV-4: 0.04 s behind read « +0,0 s », mint, « En avance ».
+    saved['naorush.splits'] = JSON.stringify({ 'copil:kevin': record(copil.rooms.length) });
+    const hud = new Hud();
+    hud.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false });
+    const s = runner(8);
+    at(hud, s);
+    for (const [room, time] of [
+      [1, 10.04],
+      [2, 19.96],
+    ]) {
+      at(hud, s, room, time);
+      expect(pill(hud)).toBe('±0,0 s');
+      expect(hud.splitValue.style.color).not.toBe('#5ef0a0');
+      expect(hud.splitValue.style.color).not.toBe('#8ec5ff');
+      expect(hud.split.getAttribute('aria-label')).toBe('À égalité avec ton record');
+    }
+    // Just past the tie: behind again, in sky blue.
+    at(hud, s, 3, 30.1);
+    expect(pill(hud)).toBe('+0,1 s');
+    expect(hud.splitValue.style.color).toBe('#8ec5ff');
+  });
+
+  it('does not call a slower first split run the record', () => {
+    // RV-5: an older save kept the best time only; the first splits saved came from a
+    // slower run, and the pill called that run « ton record ».
+    const n = copil.rooms.length;
+    saved['naorush.best'] = JSON.stringify({ 'copil:kevin': n * 10 - 5 });
+    saved['naorush.splits'] = JSON.stringify({ 'copil:kevin': record(n) });
+    const hud = new Hud();
+    hud.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false });
+    let s = runner(8);
+    at(hud, s);
+    at(hud, s, 1, 9.2);
+    expect(pill(hud)).toBe('réf. −0,8 s');
+    expect(hud.split.getAttribute('aria-label')).toBe(
+      'En avance sur ta course de référence : −0,8 s',
+    );
+    expect(hud.split.getAttribute('aria-label')).not.toMatch(/record/);
+    // The splits of the record itself: « ton record » again.
+    saved['naorush.best'] = JSON.stringify({ 'copil:kevin': n * 10 });
+    hud.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false });
+    s = runner(8);
+    at(hud, s);
+    at(hud, s, 1, 9.2);
+    expect(pill(hud)).toBe('−0,8 s');
+    // A damaged best time reads as none: the splits stay the record, nothing breaks.
+    saved['naorush.best'] = JSON.stringify({ 'copil:kevin': 'vite' });
+    s = runner(8);
+    at(hud, s);
+    at(hud, s, 1, 9.2);
+    expect(hud.split.getAttribute('aria-label')).toBe('En avance sur ton record : −0,8 s');
+  });
+
   it('points the time without a record, and stays quiet in a boss fight', () => {
     const hud = new Hud();
     hud.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false });
@@ -861,5 +960,31 @@ describe('Chronotime splits', () => {
       true,
     ]);
     expect(JSON.parse(saved['naorush.splits'])['copil:kevin'][n]).toBe(9 * n);
+  });
+
+  it('compares with a reference run, not « ton record », on the results card', () => {
+    // RV-5: an older save's best time beats the only splits saved.
+    const n = copil.rooms.length;
+    saved['naorush.best'] = JSON.stringify({ 'copil:kevin': 5 * n });
+    saved['naorush.splits'] = JSON.stringify({ 'copil:kevin': record(n) });
+    const hud = new Hud();
+    hud.setStage({ id: 'copil', keyLabel: 'Badge', bottle: false });
+    const s = runner(8, { deaths: 0, secrets: 0, secretTotal: 0 });
+    at(hud, s);
+    for (let r = 1; r < n; r++) at(hud, s, r, r * 10);
+    s.time = n * 10;
+    const stats = fakeEl('dl');
+    fakeEl('div').append(stats);
+    const r = renderResults(/** @type {any} */ (stats), {
+      sim: s,
+      levelId: 'copil',
+      hero: 'kevin',
+    });
+    expect(r.rows[4]).toEqual([
+      'Salle par salle',
+      'Au même rythme que ta course de référence',
+      false,
+    ]);
+    expect(JSON.parse(saved['naorush.best'])['copil:kevin']).toBe(5 * n);
   });
 });

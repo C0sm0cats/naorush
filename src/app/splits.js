@@ -18,6 +18,18 @@ import { load, store } from './storage.js';
 
 /** Best splits per `stage:hero[:sansfilet]` (or `daily:<day>`). */
 export const SPLITS_KEY = 'naorush.splits';
+/** Best finishing times, same keys (results.js): older than the splits, so it may hold a faster run. */
+export const BEST_KEY = 'naorush.best';
+
+/**
+ * Are saved splits the player's record? Not when the best time saved under
+ * {@link BEST_KEY} is faster: an older save had no splits, and the first ones kept came
+ * from a slower run. Without a valid best time, the splits are the record.
+ * @param {ArrayLike<number>} rec A record from {@link readRecord}. @param {number} rooms
+ * @param {unknown} best The saved best time, as read.
+ */
+export const isRecord = (rec, rooms, best) =>
+  !(typeof best === 'number' && Number.isFinite(best) && best > 0) || rec[rooms] <= best + 0.001;
 
 /** Signed gap in seconds, French style: « −1,2 s », « +3,4 s ». @param {number} gap */
 export const gapText = (gap) =>
@@ -98,14 +110,18 @@ export class SplitRun {
     this.best = null;
     /** Room the hero is in. */
     this.room = -1;
+    /** `best` is the player's record; false: a slower reference run (see {@link isRecord}). */
+    this.record = true;
   }
 
   /**
    * Starts tracking a run: the start room is entered at the current time.
    * @param {object} sim @param {string} key @param {number} rooms
    * @param {number} startRoom @param {number} time @param {Float64Array | null} best
+   * @param {boolean} [record] `best` is the record, not a slower reference run.
    */
-  reset(sim, key, rooms, startRoom, time, best) {
+  reset(sim, key, rooms, startRoom, time, best, record = true) {
+    this.record = record;
     this.sim = sim;
     this.key = key;
     this.rooms = rooms;
@@ -174,9 +190,10 @@ export function compare(entries, finish, best, names) {
  * The one-line summary of the results card: how many rooms went faster, and where
  * the most time is still to win. Empty when there is nothing to compare.
  * @param {ReturnType<typeof compare>} c @param {string[]} names
+ * @param {string} [than] What the run is compared with: « ton record », or a reference run.
  * @returns {[text: string, all: boolean] | null}
  */
-export function summary(c, names) {
+export function summary(c, names, than = 'ton record') {
   if (!c.compared) return null;
   if (c.behind === 0 && c.ahead > 0)
     return [
@@ -193,7 +210,7 @@ export function summary(c, names) {
     parts.push(
       `${parts.length ? 'à' : 'À'} gagner : « ${names[c.worst]} » (${gapText(c.worstGap)})`,
     );
-  return [parts.join(' · ') || 'Au même rythme que ton record', false];
+  return [parts.join(' · ') || `Au même rythme que ${than}`, false];
 }
 
 /** Saved times keep the millisecond. @param {number} s */

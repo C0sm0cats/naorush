@@ -10,6 +10,7 @@ import {
   layout,
   learnKey,
   padKind,
+  setLayoutMap,
   tipText,
 } from '../src/app/input.js';
 import { LEVELS } from '../src/data/levels/index.js';
@@ -39,7 +40,7 @@ describe('control names (AM-2)', () => {
     expect(keyName('ShiftLeft')).toBe('Maj');
   });
 
-  it('learns a key from a plain press only, and never over a known one', () => {
+  it('learns a key from a plain press only, and never over the browser’s map', () => {
     const press = (/** @type {Partial<KeyboardEvent>} */ e) =>
       learnKey({
         shiftKey: false,
@@ -56,9 +57,39 @@ describe('control names (AM-2)', () => {
     expect(layout.has('KeyE')).toBe(false);
     press({ code: 'Digit1', key: '&' });
     expect(keyName('Digit1')).toBe('&');
-    press({ code: 'Digit1', key: '1' });
+    // Maj held: ignored. A plain press later is the truth (RV-8: the player switched layouts).
+    press({ code: 'Digit1', key: '1', shiftKey: true });
     expect(keyName('Digit1')).toBe('&');
+    press({ code: 'Digit1', key: '1' });
+    expect(keyName('Digit1')).toBe('1');
+    // The browser's own map always wins over presses.
+    setLayoutMap([['Digit2', 'é']]);
+    press({ code: 'Digit2', key: '2' });
+    expect(keyName('Digit2')).toBe('É');
     layout.delete('Digit1');
+    layout.delete('Digit2');
+  });
+
+  it('caps lock does not teach an uppercase key', () => {
+    // RV-8: Verr. Maj on a French keyboard prints « 1 » on the « & » key (Linux, macOS).
+    /** @param {string} code @param {string} key @param {boolean} caps */
+    const press = (code, key, caps) =>
+      learnKey({
+        code,
+        key,
+        shiftKey: false,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        getModifierState: (/** @type {string} */ m) => m === 'CapsLock' && caps,
+      });
+    press('Digit3', '3', true);
+    expect(layout.has('Digit3')).toBe(false);
+    press('Digit3', '"', false);
+    expect(keyName('Digit3')).toBe('"');
+    press('Digit3', '3', true);
+    expect(keyName('Digit3')).toBe('"');
+    layout.delete('Digit3');
   });
 
   it('tells a PlayStation pad from the others', () => {
@@ -161,5 +192,83 @@ describe('the device in use (AM-2)', () => {
     input.setDevice('touch');
     expect(tipText(tip)).toBe('SAUT : saute.');
     expect(told).toBe(2);
+  });
+});
+
+describe('screen changes (UI-2)', () => {
+  /** Listeners the Input adds to the window. @type {Record<string, Function>} */
+  const on = {};
+  /** @param {string} code @param {boolean} [repeat] */
+  const key = (code, repeat = false) => ({
+    code,
+    key: code,
+    repeat,
+    shiftKey: false,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    target: null,
+    preventDefault() {},
+  });
+  const make = () => {
+    Object.assign(globalThis, {
+      addEventListener: (/** @type {string} */ t, /** @type {Function} */ f) => (on[t] = f),
+      matchMedia: () => ({ matches: false }),
+      document: {
+        body: { dataset: { screen: 'talk' }, classList: { remove() {}, add() {} } },
+        querySelectorAll: () => [],
+      },
+    });
+    return new Input();
+  };
+
+  it('keeps a held direction through a screen change, not a held jump', () => {
+    const input = make();
+    // → and Space held on the last dialogue line; Space closes it, the game starts.
+    on.keydown(key('ArrowRight'));
+    on.keydown(key('Space'));
+    input.clear();
+    document.body.dataset.screen = 'play';
+    expect(input.state().right).toBe(true);
+    expect(input.state().jump).toBe(false);
+    // The keyboard's auto-repeat goes on: the run goes on, the jump stays off.
+    on.keydown(key('ArrowRight', true));
+    on.keydown(key('Space', true));
+    expect(input.state().right).toBe(true);
+    expect(input.state().jump).toBe(false);
+    expect(input.pressed('jump')).toBe(false);
+    // Released, it stops; pressed again, Space jumps.
+    on.keyup(key('ArrowRight'));
+    expect(input.state().right).toBe(false);
+    on.keyup(key('Space'));
+    on.keydown(key('Space'));
+    expect(input.state().jump).toBe(true);
+  });
+
+  it('does the same with a gamepad', () => {
+    const input = make();
+    /** @type {{pressed: boolean}[]} */
+    const buttons = Array.from({ length: 16 }, () => ({ pressed: false }));
+    const pad = { id: 'Xbox', axes: [1, 0], buttons };
+    buttons[0].pressed = true;
+    const nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { getGamepads: () => [pad] },
+      configurable: true,
+    });
+    try {
+      input.pollGamepad();
+      input.clear();
+      input.pollGamepad();
+      expect(input.state().right).toBe(true);
+      expect(input.state().jump).toBe(false);
+      buttons[0].pressed = false;
+      input.pollGamepad();
+      buttons[0].pressed = true;
+      input.pollGamepad();
+      expect(input.state().jump).toBe(true);
+    } finally {
+      if (nav) Object.defineProperty(globalThis, 'navigator', nav);
+    }
   });
 });

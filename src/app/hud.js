@@ -7,7 +7,16 @@ import { PATTERNS, consultLength } from '../game/boss.js';
 import { prefs } from './options.js';
 import { project } from '../gfx/mat4.js';
 import { fillKeys } from './input.js';
-import { current, gapText, loadRecord, pointText, roomAt, splitKey } from './splits.js';
+import {
+  BEST_KEY,
+  current,
+  gapText,
+  isRecord,
+  loadRecord,
+  pointText,
+  roomAt,
+  splitKey,
+} from './splits.js';
 
 /** @param {string} id */
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
@@ -45,11 +54,10 @@ const DEATH_TEXT = {
     'La trappe a cédé ! Retour au dernier badge Chronotime.',
     'La trappe a cédé ! Retour au badge.',
   ],
-  fall: [
-    'Atterrissage raide ! Retour au dernier badge Chronotime.',
-    'Atterrissage raide ! Retour au badge.',
-  ],
 };
+/** A cause has its own words only if it really sends back to the badge (LETHAL): a hard
+ * landing costs a heart where the hero stands, and an empty stock is a game over. */
+export const DEATH_CAUSES = Object.keys(DEATH_TEXT);
 const DEATH_NEUTRAL = ['Retour au dernier badge Chronotime.', 'Retour au badge.'];
 
 /**
@@ -210,6 +218,8 @@ const CHECKPOINT_TOAST = 2;
 const SPLIT_TIME = 2.5;
 const SPLIT_AHEAD = '#5ef0a0';
 const SPLIT_BEHIND = '#8ec5ff';
+/** A tie: neither colour, a soft grey with « ±0,0 s ». */
+const SPLIT_EVEN = '#d4d8e2';
 /** A gap this small is a tie: the HUD sees the room change on a frame, not a step. */
 const SPLIT_TIE = 0.05;
 
@@ -271,6 +281,14 @@ export class Hud {
     this.split.className = 'pill split';
     this.split.hidden = true;
     this.split.title = 'Temps de course à l’entrée de la salle, ou écart avec ton record';
+    /**
+     * The pill only appears and disappears: screen readers hear its words from a live
+     * region on the page (like the hearts), filled at each room entered.
+     */
+    this.splitLive = document.createElement('p');
+    this.splitLive.className = 'sr-only';
+    this.splitLive.setAttribute('aria-live', 'polite');
+    document.body.append(this.splitLive);
     this.splitLabel = document.createElement('span');
     this.splitValue = document.createElement('b');
     this.split.append(this.splitLabel, this.splitValue);
@@ -372,6 +390,8 @@ export class Hud {
    */
   setStage(stage) {
     this.hideSplit();
+    // A new run starts with full hearts: nothing was lost (-1, see update()).
+    this.lastHearts = -1;
     this.stage = stage;
     const id = stage.id ?? stage.keyLabel;
     if (id !== this.badgedStage) this.badged.clear();
@@ -475,22 +495,35 @@ export class Hud {
           ? ''
           : splitKey(s.id, sim.heroId, sim.hardcore, s.daily);
       const n = level.rooms.length;
-      current.reset(sim, key, n, room, 0, key ? loadRecord(key, n) : null);
+      const best = key ? loadRecord(key, n) : null;
+      // Splits saved from a run slower than the record (an older save kept its best time
+      // only): a reference, never called « ton record ».
+      const bests = /** @type {Record<string, unknown>} */ (load(BEST_KEY, {}));
+      current.reset(sim, key, n, room, 0, best, !best || isRecord(best, n, bests[key]));
       this.hideSplit();
       return;
     }
     if (!current.enter(room, sim.time) || this.fight || sim.won) return;
     const gap = current.gap(room);
     const known = !Number.isNaN(gap);
-    this.splitLabel.textContent = known ? '' : '⏱ ';
-    this.splitValue.textContent = known ? gapText(gap) : pointText(sim.time);
-    this.splitValue.style.color = known ? (gap <= SPLIT_TIE ? SPLIT_AHEAD : SPLIT_BEHIND) : '';
-    this.split.setAttribute(
-      'aria-label',
-      known
-        ? `${gap <= SPLIT_TIE ? 'En avance' : 'En retard'} sur ton record : ${this.splitValue.textContent}`
-        : `Temps de course à l’entrée de la salle : ${this.splitValue.textContent}`,
-    );
+    const tie = Math.abs(gap) <= SPLIT_TIE;
+    const ref = current.record ? 'ton record' : 'ta course de référence';
+    this.splitLabel.textContent = !known ? '⏱ ' : current.record ? '' : 'réf. ';
+    this.splitValue.textContent = !known ? pointText(sim.time) : tie ? '±0,0 s' : gapText(gap);
+    this.splitValue.style.color = !known
+      ? ''
+      : tie
+        ? SPLIT_EVEN
+        : gap < 0
+          ? SPLIT_AHEAD
+          : SPLIT_BEHIND;
+    const said = !known
+      ? `Temps de course à l’entrée de la salle : ${this.splitValue.textContent}`
+      : tie
+        ? `À égalité avec ${ref}`
+        : `${gap < 0 ? 'En avance' : 'En retard'} sur ${ref} : ${this.splitValue.textContent}`;
+    this.split.setAttribute('aria-label', said);
+    this.splitLive.textContent = said;
     this.split.hidden = false;
     this.splitTime = SPLIT_TIME / prefs.speed;
   }

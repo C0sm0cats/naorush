@@ -1,7 +1,16 @@
 import { CAST } from '../data/cast.js';
 import { LEVELS, ROOM_W } from '../data/levels/index.js';
 import { load, store } from './storage.js';
-import { compare, current, gapText, loadRecord, saveRecord, summary } from './splits.js';
+import {
+  BEST_KEY,
+  compare,
+  current,
+  gapText,
+  isRecord,
+  loadRecord,
+  saveRecord,
+  summary,
+} from './splits.js';
 
 export { gapText };
 
@@ -19,7 +28,7 @@ export { gapText };
  */
 
 /** Best time per `stage:hero` (or `daily:<day>`), in seconds. */
-export const BEST_KEY = 'naorush.best';
+export { BEST_KEY };
 /** Secrets found per `stage:hero`: the column of each one. */
 export const SECRETS_KEY = 'naorush.secrets';
 /** @type {HeroId[]} */
@@ -198,9 +207,12 @@ export function renderResults(stats, ctx) {
   const names = LEVELS.find((l) => l.id === levelId)?.rooms ?? [];
   const run = current.sim === sim && current.rooms === names.length ? current.entries : null;
   const before = run ? loadRecord(key, names.length) : null;
+  // Splits kept from a run slower than the record (an older save): a reference run.
+  const than =
+    before && !isRecord(before, names.length, bests[key]) ? 'ta course de référence' : 'ton record';
   const splits = run
     ? before
-      ? summary(compare(run, sim.time, before, names), names)
+      ? summary(compare(run, sim.time, before, names), names, than)
       : 'first'
     : null;
   if (run) saveRecord(key, run, sim.time);

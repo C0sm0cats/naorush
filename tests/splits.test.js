@@ -13,6 +13,7 @@ const {
   SPLITS_KEY,
   SplitRun,
   compare,
+  isRecord,
   gapText,
   loadRecord,
   pointText,
@@ -190,5 +191,36 @@ describe('saves (garde-fou 6)', () => {
     saved = { [SPLITS_KEY]: '{not json' };
     expect(loadRecord('a', 3)).toBeNull();
     expect(saveRecord('a', new Float64Array([0, 3, 6]), 9)).toBe(true);
+  });
+});
+
+describe('splits and the best time (RV-5)', () => {
+  it('reads older and damaged saves: the splits are the record unless a valid best time is faster', () => {
+    const rec = /** @type {Float64Array} */ (readRecord([0, 10, 20, 30], 3));
+    // A save from before the best times, or a damaged one: the splits are the record.
+    for (const best of [undefined, null, 'vite', NaN, -1, 0, {}])
+      expect(isRecord(rec, 3, best)).toBe(true);
+    // The same run, its time rounded to the millisecond when saved.
+    expect(isRecord(rec, 3, 29.9996)).toBe(true);
+    expect(isRecord(rec, 3, 30)).toBe(true);
+    expect(isRecord(rec, 3, 41)).toBe(true);
+    // An older save's best run, faster than the splits kept since.
+    expect(isRecord(rec, 3, 25)).toBe(false);
+  });
+
+  it('starts a run as the record unless told otherwise', () => {
+    const run = new SplitRun();
+    run.reset({}, 'k', 3, 0, 0, null);
+    expect(run.record).toBe(true);
+    run.reset({}, 'k', 3, 0, 0, null, false);
+    expect(run.record).toBe(false);
+  });
+
+  it('words the summary after what it compares with', () => {
+    const c = compare([0, 10, 20], 30, [0, 10, 20, 30], ['A', 'B', 'C']);
+    expect(summary(c, ['A', 'B', 'C'])?.[0]).toBe('Au même rythme que ton record');
+    expect(summary(c, ['A', 'B', 'C'], 'ta course de référence')?.[0]).toBe(
+      'Au même rythme que ta course de référence',
+    );
   });
 });
