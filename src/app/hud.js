@@ -2,7 +2,7 @@ import { CAST } from '../data/cast.js';
 import { load, store } from './storage.js';
 import { POSTER_HINTS, posterTitle } from '../data/inetum.js';
 import { HERO } from '../game/sim.js';
-import { LETHAL } from '../game/world.js';
+import { LETHAL, TILE, tileAt } from '../game/world.js';
 import { PATTERNS, consultLength } from '../game/boss.js';
 import { prefs } from './options.js';
 import { project } from '../gfx/mat4.js';
@@ -223,6 +223,43 @@ const SPLIT_EVEN = '#d4d8e2';
 /** A gap this small is a tie: the HUD sees the room change on a frame, not a step. */
 const SPLIT_TIE = 0.05;
 
+/**
+ * The help banner never hides a danger (JN-12): live cables with their ⚡ sign, a loose
+ * slab, a ceiling panel. A danger in the third of the screen the banner sits in (in
+ * normalised device coordinates, ±1/3) sends it to the other side when that one is free
+ * (PC: from the bottom to under the HUD; on touch screens the pads hold the bottom), or
+ * fades it out. It stays put DODGE_HOLD real seconds, so it never flickers to and fro.
+ */
+const DODGE_THIRD = 1 / 3;
+const DODGE_HOLD = 0.8;
+/** Dangers further than this from the hero (in tiles) are off screen anyway. */
+const DODGE_RANGE = 24;
+/** Moving dangers the banner keeps clear of. */
+const DODGE_THINGS = new Set(['loose', 'panel']);
+/** The ⚡ sign at the front of a pit: its foot and its top (see drawPits). */
+const SIGN_Z = 1.25;
+
+/**
+ * Points of the cable pits that must stay in view: the cables at the top of each run of
+ * hazard tiles, and the ⚡ sign standing in front of them. Cached per tile map.
+ * @type {{tiles: unknown, points: number[]}}
+ */
+const PIT_POINTS = { tiles: null, points: [] };
+
+/** @param {import('../game/sim.js').Sim} sim @returns {number[]} x, y, z triples */
+function pitPoints(sim) {
+  if (PIT_POINTS.tiles === sim.tiles) return PIT_POINTS.points;
+  /** @type {number[]} */
+  const points = [];
+  for (let r = 0; r < sim.h; r++)
+    for (let c = 0; c < sim.w; c++)
+      if (tileAt(sim, c, r) === TILE.HAZARD && tileAt(sim, c, r + 1) !== TILE.HAZARD)
+        points.push(c + 0.5, r + 0.5, 0, c + 0.5, r + 0.36, SIGN_Z, c + 0.5, r + 1.2, SIGN_Z);
+  PIT_POINTS.tiles = sim.tiles;
+  PIT_POINTS.points = points;
+  return points;
+}
+
 const CHECKPOINT_LINES = [
   'Badgé ! Pointage enregistré.',
   'Bip ! Chronotime a tout noté.',
@@ -297,6 +334,68 @@ export class Hud {
     else document.body.append(this.split);
     /** Seconds left on the split pill. */
     this.splitTime = 0;
+    /** Where the help banner went to keep a danger in view: '', 'up' or 'veil' (JN-12). */
+    this.dodging = '';
+    /** Real seconds before the banner may move again. */
+    this.dodgeHold = 0;
+  }
+
+  /**
+   * Which thirds of the screen hold a danger the help banner could hide, across the
+   * banner's width (all of it when unknown).
+   * @param {import('../game/sim.js').Sim} sim
+   * @returns {{low: boolean, high: boolean}}
+   */
+  dangerThirds(sim) {
+    const out = { low: false, high: false };
+    const m = this.viewProj;
+    if (!m) return out;
+    const wide = typeof innerWidth === 'number' && innerWidth > 0 && this.hintEl.offsetWidth > 0;
+    // The banner's half width in device coordinates, plus a tile's worth of margin.
+    const half = wide ? Math.min(1, this.hintEl.offsetWidth / innerWidth + 0.12) : 1;
+    const hx = sim.hero.x;
+    /** @param {number} x @param {number} y @param {number} z */
+    const look = (x, y, z) => {
+      if (Math.abs(x - hx) > DODGE_RANGE) return;
+      const p = project(m, x, y, z);
+      if (Math.abs(p.x) > half || Math.abs(p.y) > 1) return;
+      if (p.y < -DODGE_THIRD) out.low = true;
+      else if (p.y > DODGE_THIRD) out.high = true;
+    };
+    if (sim.tiles) {
+      const pts = pitPoints(sim);
+      for (let i = 0; i < pts.length; i += 3) look(pts[i], pts[i + 1], pts[i + 2]);
+    }
+    for (const t of sim.things)
+      if (t.alive && DODGE_THINGS.has(t.kind)) {
+        look(t.x + 0.5, t.y + 0.5, 0);
+        look(t.x + 0.5, t.y + 0.5, 0.9);
+      }
+    return out;
+  }
+
+  /**
+   * Keeps the help banner off the dangers (JN-12): on PC it rises under the HUD while a
+   * danger is in the bottom third, unless one is in the top third too; on touch screens
+   * (the banner already sits at the top, the pads below) it fades while a danger is up there.
+   * @param {import('../game/sim.js').Sim} sim @param {number} dt @param {boolean} shown
+   */
+  dodge(sim, dt, shown) {
+    this.dodgeHold = Math.max(0, this.dodgeHold - dt);
+    let want = '';
+    if (shown) {
+      const { low, high } = this.dangerThirds(sim);
+      const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+      if (touch) want = high ? 'veil' : '';
+      else if (low) want = high ? 'veil' : 'up';
+    }
+    // Leaving a danger waits out the hold (counted from the last frame it showed);
+    // meeting one never waits.
+    if (want) this.dodgeHold = DODGE_HOLD;
+    if (want === this.dodging || (want === '' && shown && this.dodgeHold > 0)) return;
+    this.dodging = want;
+    this.hintEl.classList.toggle('up', want === 'up');
+    this.hintEl.classList.toggle('veil', want === 'veil');
   }
 
   clearToast() {
@@ -653,5 +752,6 @@ export class Hud {
       }
       this.hintEl.classList.toggle('show', Boolean(hint));
     }
+    this.dodge(sim, dt, Boolean(hint));
   }
 }

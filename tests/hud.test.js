@@ -988,3 +988,82 @@ describe('Chronotime splits', () => {
     expect(JSON.parse(saved['naorush.best'])['copil:kevin']).toBe(5 * n);
   });
 });
+
+describe('help banner and dangers (JN-12)', () => {
+  /** A camera showing x 6..14 and y -1..7, the floor (y 0..1) in the bottom third. */
+  const camera = () => {
+    const view = new Float32Array(16);
+    view[0] = 0.25;
+    view[5] = 0.25;
+    view[12] = -2.5;
+    view[13] = -0.75;
+    view[15] = 1;
+    return view;
+  };
+  /** A 30 × 8 map, live cables in columns `pit` of row 0. @param {number[]} pit */
+  const map = (pit) => {
+    const tiles = new Array(30 * 8).fill(0);
+    for (const c of pit) tiles[c] = 3;
+    return { w: 30, h: 8, tiles };
+  };
+  const TIP = { tip: 'Au-dessus des câbles : monte à bord quand la nacelle arrive.' };
+  /** @param {InstanceType<typeof Hud>} hud @param {string} c */
+  const has = (hud, c) => hud.hintEl.classList.contains(c);
+
+  it('rises off a cable pit and its ⚡ sign in the bottom third (PC)', () => {
+    const hud = new Hud();
+    hud.tick(0, camera());
+    hud.update(1 / 60, sim({ ...map([]) }), LEVEL, TIP);
+    expect(has(hud, 'show')).toBe(true);
+    expect(has(hud, 'up')).toBe(false);
+    hud.update(1 / 60, sim({ ...map([11, 12, 13]) }), LEVEL, TIP);
+    expect(has(hud, 'up')).toBe(true);
+    expect(has(hud, 'veil')).toBe(false);
+  });
+
+  it('never moves onto a danger at the top: it fades instead', () => {
+    const hud = new Hud();
+    hud.tick(0, camera());
+    const panel = { kind: 'panel', alive: true, x: 10, y: 6, state: 'idle', t: 0 };
+    hud.update(1 / 60, sim({ ...map([11, 12]), things: [panel] }), LEVEL, TIP);
+    expect(has(hud, 'up')).toBe(false);
+    expect(has(hud, 'veil')).toBe(true);
+  });
+
+  it('comes back down once the pit has been out of the bottom third a moment', () => {
+    const hud = new Hud();
+    hud.tick(0, camera());
+    hud.update(1 / 60, sim({ ...map([12]) }), LEVEL, TIP);
+    expect(has(hud, 'up')).toBe(true);
+    hud.update(0.3, sim({ ...map([]) }), LEVEL, TIP);
+    expect(has(hud, 'up')).toBe(true);
+    hud.update(0.6, sim({ ...map([]) }), LEVEL, TIP);
+    expect(has(hud, 'up')).toBe(false);
+  });
+
+  it('ignores a pit off screen or a banner with nothing to say', () => {
+    const hud = new Hud();
+    hud.tick(0, camera());
+    hud.update(1 / 60, sim({ ...map([20, 21]) }), LEVEL, TIP);
+    expect(has(hud, 'up')).toBe(false);
+    hud.update(1 / 60, sim({ ...map([12]) }), LEVEL, {});
+    expect(has(hud, 'up')).toBe(false);
+  });
+
+  it('on touch screens (banner at the top) fades under a danger up there', () => {
+    const was = globalThis.matchMedia;
+    Object.assign(globalThis, { matchMedia: () => ({ matches: true }) });
+    try {
+      const hud = new Hud();
+      hud.tick(0, camera());
+      hud.update(1 / 60, sim({ ...map([12]) }), LEVEL, TIP);
+      expect(has(hud, 'up')).toBe(false);
+      expect(has(hud, 'veil')).toBe(false);
+      const slab = { kind: 'loose', alive: true, x: 10, y: 6, state: 'idle', t: 0 };
+      hud.update(1 / 60, sim({ ...map([]), things: [slab] }), LEVEL, TIP);
+      expect(has(hud, 'veil')).toBe(true);
+    } finally {
+      Object.assign(globalThis, { matchMedia: was });
+    }
+  });
+});

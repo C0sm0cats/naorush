@@ -300,6 +300,18 @@ body:not([data-screen='play']) .touch {
   opacity: 1;
   transform: translate(-50%, 0);
 }
+/* JN-12: a danger in the bottom third sends the banner under the HUD (and the toast);
+   with a danger up there too, it fades (hud.js dodge()). */
+.hint.up {
+  bottom: auto;
+  top: calc(max(12px, env(safe-area-inset-top)) + 54px + var(--toast-h, 0px));
+}
+body.boss .hint.up {
+  top: calc(max(12px, env(safe-area-inset-top)) + 124px + var(--toast-h, 0px));
+}
+.hint.show.veil {
+  opacity: 0;
+}
 .toast {
   position: fixed;
   left: 50%;
