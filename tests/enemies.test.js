@@ -202,6 +202,47 @@ describe('project manager on a visio', () => {
     expect(s.things.some((t) => t.kind === 'invite')).toBe(false);
     expect(runUntil(s, IDLE, () => visio.state !== 'muted', 120).ok).toBe(true);
   });
+
+  /** A long corridor: the call at x 30, the hero 8 tiles in front, a badge behind the call. */
+  const hall = room(44, [
+    ['S', 22, 3],
+    ['z', 30, 3],
+    ['C', 38, 3],
+  ]);
+
+  /** Steps until the call sends an invite; returns it. @param {Sim} s */
+  const sent = (s) => {
+    const r = runUntil(s, IDLE, (x) => x.things.some((t) => t.kind === 'invite' && t.alive), 300);
+    expect(r.ok).toBe(true);
+    return find(s, 'invite');
+  };
+
+  it('lets an invite fade out 8 tiles from the call, never across the room (JN-11)', () => {
+    const s = sim(hall);
+    const inv = sent(s);
+    const from = inv.x - inv.vx / 60;
+    // The hero steps out of its way (behind the call, off the badge): only reach ends it.
+    Object.assign(s.hero, { x: 33, vx: 0 });
+    let far = 0;
+    for (let i = 0; i < 3 * 60 && inv.alive; i++) {
+      run(s, IDLE, 1);
+      if (inv.alive) far = Math.max(far, Math.abs(inv.x - from));
+    }
+    expect(inv.alive).toBe(false);
+    expect(far).toBeLessThanOrEqual(8.1);
+    expect(far).toBeGreaterThan(7.5);
+  });
+
+  it('drops the invites in flight when the hero badges in (JN-11)', () => {
+    const s = sim(hall);
+    const inv = sent(s);
+    run(s, IDLE, 10);
+    expect(inv.alive).toBe(true);
+    Object.assign(s.hero, { x: 38 - HERO.w / 2, vx: 0 });
+    const ev = run(s, IDLE, 2);
+    expect(has(ev, 'checkpoint')).toBe(true);
+    expect(inv.alive).toBe(false);
+  });
 });
 
 describe('archive boxes', () => {

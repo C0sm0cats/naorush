@@ -42,6 +42,7 @@ import { POSTER_LIST, renderPoster } from './gfx/posters.js';
 import { Renderer } from './gfx/renderer.js';
 import { consultLength } from './game/boss.js';
 import { DT, HERO, TILE, createSim, dropAhead, step, tileAt } from './game/sim.js';
+import { ceilingThreat } from './game/world.js';
 
 /**
  * NAO Rush entry point: loading → title (hero choice) → stage intro (dialogue) →
@@ -1307,6 +1308,8 @@ function frame(now) {
               facing: h.facing,
               peek: h.peek,
               drop: dropAhead(sim),
+              ceiling: ceilingThreat(sim),
+              pads: touchLift,
             });
   view.showcase = titleScene();
   if (screen !== 'title') document.body.classList.remove('title-out');

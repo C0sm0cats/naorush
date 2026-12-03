@@ -2,6 +2,7 @@ import { Camera } from '../../src/app/camera.js';
 import { devLink, roomOf } from '../../src/app/devlinks.js';
 import { fightFocus } from '../../src/app/staging.js';
 import * as sim from '../../src/game/sim.js';
+import { ceilingThreat } from '../../src/game/world.js';
 
 const { HERO, TILE, tileAt } = sim;
 /**
@@ -140,6 +141,8 @@ export function followFocus(s, lift, aspect) {
       facing: h.facing,
       peek: h.peek,
       drop: dropAhead?.(s) ?? null,
+      ceiling: ceilingThreat(s),
+      pads: lift,
     }
   );
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LEVELS } from '../src/data/levels/index.js';
 import { HERO, createSim, dropAhead, step } from '../src/game/sim.js';
 import { solve } from '../src/game/solver.js';
-import { TILE, solid, tileAt } from '../src/game/world.js';
+import { TILE, ceilingThreat, solid, tileAt } from '../src/game/world.js';
 import { IDLE, fill, input, room, sim } from './mechanics-kit.js';
 import {
   Camera,
@@ -124,7 +124,11 @@ describe('follow camera framing', () => {
     const aspect = 412 / 915;
     const visH = followHeight(aspect, 12);
     const ahead = cameraTarget(aspect, visH, { x: 40, y: 3, facing: 1 }, LEVEL)[0] - 40;
-    expect(ahead).toBeCloseTo(Math.min(1.5, visH * aspect * 0.3), 5);
+    // Short of leaving the hero's back within 15 % of the edge (AV-22).
+    expect(ahead).toBeCloseTo(
+      Math.min(1.5, visH * aspect * 0.3, visH * aspect * 0.345 - HERO.w / 2),
+      5,
+    );
     expect(ahead + (visH * aspect) / 2 - 0.31).toBeGreaterThan(3.3);
     const wide = cameraTarget(16 / 9, 8.2, { x: 40, y: 3, facing: 1 }, LEVEL)[0] - 40;
     expect(wide).toBeCloseTo(Math.min(2.5, 8.2 * (16 / 9) * 0.12), 5);
@@ -442,6 +446,56 @@ describe('the bottom of a drop shows before the jump (GP-6)', () => {
     expect(pits).toBeGreaterThanOrEqual(13);
   });
 
+  it('shows the cables of every deep pit above the touch pads on an upright phone (AV-21)', () => {
+    // The pads' top edge: 845 px up from the bottom of a 915-px-high screen (Pixel 7).
+    const padTop = -1 + (2 * (915 - 845)) / 915;
+    let pits = 0;
+    for (const L of LEVELS) {
+      const s = sim(L);
+      const bounds = { w: s.w, h: s.h, sky: L.theme === 'rooftop' ? 4 : 0 };
+      for (let r = 0; r < s.h; r++)
+        for (let x0 = 0; x0 < s.w; x0++) {
+          if (tileAt(s, x0, r) !== TILE.HAZARD || tileAt(s, x0 - 1, r) === TILE.HAZARD) continue;
+          let x1 = x0;
+          while (tileAt(s, x1 + 1, r) === TILE.HAZARD) x1++;
+          for (const [side, col] of [
+            [1, x0 - 1],
+            [-1, x1 + 1],
+          ]) {
+            let y = r;
+            while (y < s.h && !solid(s, col, y)) y++;
+            if (y >= s.h) continue;
+            while (y < s.h && solid(s, col, y)) y++;
+            if (y - (r + 1) < 3) continue;
+            pits++;
+            const x = col + 0.5 - side * 0.3;
+            Object.assign(s.hero, {
+              x: x - HERO.w / 2,
+              y,
+              vx: 0,
+              vy: 0,
+              facing: side,
+              state: 'ground',
+            });
+            const tag = `${L.id} rim ${col},${y}`;
+            const focus = { x, y: y - 1.1, facing: side, drop: dropAhead(s), pads: 1.1 };
+            const { cam, out } = settle(UPRIGHT, focus, bounds);
+            const m = out.viewProj;
+            const bx = side > 0 ? x0 + 0.5 : x1 + 0.5;
+            // The live top of the cables shows over the pads (the two 8-tile pits, head
+            // kept under the HUD, show their upper half only).
+            expect(ndcY(m, bx, r + 1), `${tag}: cables over the pads`).toBeGreaterThan(padTop);
+            if (y - r < 8)
+              expect(ndcY(m, bx, r + 0.5), `${tag}: cables over the pads`).toBeGreaterThan(padTop);
+            expect(ndcY(m, x, y + HERO.h), `${tag}: head`).toBeLessThan(0.95);
+            // No zoom for it (RA-8).
+            expect(visible(cam)).toBeCloseTo(followHeight(UPRIGHT, s.h + bounds.sky), 1);
+          }
+        }
+    }
+    expect(pits).toBeGreaterThanOrEqual(13);
+  });
+
   it('frames as before away from a drop, and looks no further than needed', () => {
     expect(dropLook(null, 3, 8.2)).toBe(0);
     expect(dropLook(undefined, 3, 8.2)).toBe(0);
@@ -521,25 +575,102 @@ describe('the bottom of a drop shows before the jump (GP-6)', () => {
   });
 });
 
+describe('a ceiling panel about to fall is in view (JN-8)', () => {
+  const PC = 16 / 9;
+  const UPRIGHT = 412 / 915;
+
+  it('frames every slab and shelf of binders over the hero while it shakes, on PC and upright', () => {
+    let spots = 0;
+    for (const L of LEVELS) {
+      const s = sim(L);
+      const bounds = { w: s.w, h: s.h, sky: L.theme === 'rooftop' ? 4 : 0 };
+      for (const t of s.things.filter((k) => k.kind === 'panel')) {
+        /** Floor height under column x, the panel's own row down, or null. @param {number} x */
+        const floor = (x) => {
+          let r = Math.floor(t.y) - 1;
+          while (r >= 0 && !solid(s, Math.floor(x), r)) r--;
+          return r < 0 ? null : r + 1;
+        };
+        const under = floor(t.x + 0.5);
+        // Right under it, and on a higher floor beside it within its reach (1.3 tiles).
+        const xs = [t.x + 0.5, t.x - 0.7, t.x + 1.7].filter((x, i) => {
+          const y = floor(x);
+          return y !== null && y + HERO.h < t.y && (i === 0 || (under !== null && y > under));
+        });
+        for (const x of xs)
+          for (const facing of [-1, 1])
+            for (const [aspect, lift] of [
+              [PC, 0],
+              [UPRIGHT, 1.1],
+            ]) {
+              const y = /** @type {number} */ (floor(x));
+              Object.assign(s.hero, {
+                x: x - HERO.w / 2,
+                y,
+                vx: 0,
+                vy: 0,
+                facing,
+                state: 'ground',
+              });
+              spots++;
+              const tag = `${L.id} panel ${t.x},${t.y} hero ${x},${y} ${facing} ${aspect.toFixed(2)}`;
+              const focus = { x, y: y - lift, facing, drop: dropAhead(s) };
+              // Settled on the hero, then the panel shakes (0.35 s) as it comes in reach.
+              const { cam } = settle(aspect, focus, bounds);
+              const shaking = { ...focus, ceiling: ceilingThreat(s) };
+              expect(shaking.ceiling, tag).not.toBeNull();
+              let out = cam.update(1 / 60, aspect, shaking, bounds);
+              for (let i = 0; i < 20; i++) out = cam.update(1 / 60, aspect, shaking, bounds);
+              const m = out.viewProj;
+              expect(ndcY(m, t.x + 0.5, t.y + 0.5), `${tag}: panel`).toBeLessThan(1);
+              expect(Math.abs(ndcX(m, t.x + 0.5, t.y + 0.5)), `${tag}: panel`).toBeLessThan(1);
+              expect(ndcY(m, x, y), `${tag}: feet`).toBeGreaterThan(-1);
+              expect(ndcY(m, x, y + HERO.h), `${tag}: head`).toBeLessThan(0.95);
+            }
+      }
+    }
+    expect(spots).toBeGreaterThanOrEqual(80);
+  });
+
+  it('finds the panel over the hero only, and lets the view down once it is gone', () => {
+    const s = sim(
+      room(12, [
+        ['S', 2, 3],
+        ['F', 5, 9],
+      ]),
+    );
+    const t = /** @type {any} */ (s.things.find((k) => k.kind === 'panel'));
+    s.hero.x = 5.5 - HERO.w / 2;
+    expect(ceilingThreat(s)).toEqual({ x: t.x + 0.5, y: t.y + 0.5 });
+    s.hero.x = 8;
+    expect(ceilingThreat(s)).toBeNull();
+    s.hero.x = 5.5 - HERO.w / 2;
+    t.state = 'broken';
+    expect(ceilingThreat(s)).toBeNull();
+  });
+});
+
 describe('an upright phone leads a runner further (GP-5)', () => {
   const UPRIGHT = 412 / 915;
   const visW = followHeight(UPRIGHT, 12) * UPRIGHT;
 
   it('leads further with speed, back to the usual lead at a stop', () => {
     const still = portraitLead(visW, 1, 0);
-    expect(still).toBeCloseTo(Math.min(1.5, visW * 0.3), 6);
-    // Kévin at full run: the reach (38 % of the width) plus the camera's lag.
-    expect(portraitLead(visW, 1, 6.2)).toBeGreaterThan(still + 1.3);
-    expect(portraitLead(visW, -1, -7)).toBeLessThan(-still - 1.3);
+    // The usual lead, short of leaving the hero's back within 15 % of the edge (AV-22).
+    expect(still).toBeCloseTo(Math.min(1.5, visW * 0.3, visW * 0.345 - HERO.w / 2), 2);
+    // Kévin at full run: the camera's lag made up on top.
+    expect(portraitLead(visW, 1, 6.2)).toBeGreaterThan(still + 1);
+    expect(portraitLead(visW, -1, -7)).toBeLessThan(-still - 1);
   });
 
-  it('shows four tiles ahead of a runner, the hero still well inside the screen', () => {
+  it('shows 3.5 tiles ahead of a runner, the hero’s back 15 % in from the edge (AV-22)', () => {
     for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
       const s = sim(room(80, [['S', 3, 3]]), hero);
       const cam = new Camera();
       cam.snap(s.hero.x, s.hero.y + 3);
       let m = cam.out.viewProj;
       let worst = 0;
+      let back = 1;
       for (let f = 0; f < 300; f++) {
         step(s, input({ right: true }));
         const h = s.hero;
@@ -551,12 +682,13 @@ describe('an upright phone leads a runner further (GP-5)', () => {
           { w: 80, h: 12 },
         ).viewProj;
         worst = Math.max(worst, Math.abs(ndcX(m, x, h.y + 0.8)));
-        if (f === 150) {
-          expect(ndcX(m, x + 4, h.y), `${hero}: four tiles ahead`).toBeLessThan(1.05);
-          expect(ndcX(m, x - HERO.w / 2, h.y), `${hero}: the hero's back`).toBeGreaterThan(-0.95);
-        }
+        if (f === 150)
+          expect(ndcX(m, x + 3.5, h.y), `${hero}: three tiles and a half ahead`).toBeLessThan(1.05);
+        // The hero's back never nears the edge of the screen (AV-22): 15 % of the width.
+        if (f > 0) back = Math.min(back, ndcX(m, x - HERO.w / 2, h.y + 0.8));
       }
       expect(worst, `${hero}: the hero stays inside`).toBeLessThan(0.85);
+      expect((back + 1) / 2, `${hero}: the hero's back (AV-22)`).toBeGreaterThanOrEqual(0.15);
     }
   });
 });

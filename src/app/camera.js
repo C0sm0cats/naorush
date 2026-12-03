@@ -33,6 +33,13 @@ const CEILING_SHOW = 0.45;
  */
 const RUN_AHEAD = 0.12;
 const RUN_REACH = 0.38;
+/**
+ * Upright phones (AV-22): however fast the hero runs, their back stays at least
+ * EDGE_KEEP of the width in from the edge of the screen (HERO_HALF: half the hero's
+ * width, world.js HERO.w / 2).
+ */
+const EDGE_KEEP = 0.155;
+const HERO_HALF = 0.31;
 /** How fast the camera closes on its target (1/s). */
 const FOLLOW_RATE = 6;
 /** Falls faster than any jump's own landing (tiles/s) make the camera look down. */
@@ -53,6 +60,17 @@ const DROP_ZOOM = 1.25;
  */
 const DROP_KEEP = 1.5;
 const DROP_KEEP_Y = 0.5;
+/**
+ * A ceiling panel about to fall near the hero (see world.js ceilingThreat) is framed
+ * (JN-8): its middle is brought CEILING_SPARE tiles under the top edge of the view, the
+ * hero's feet kept at most FEET_THREAT down the lower half (a little lower than
+ * FEET_LOW, so a slab seven tiles up fits); no zoom (RA-8). It wins over a drop ahead
+ * (GP-6): the slab is the danger of the moment.
+ */
+const CEILING_SPARE = 0.4;
+const FEET_THREAT = 0.93;
+/** ...and kept this far (tiles) in from the side edges of the view. */
+const CEILING_SIDE = 0.7;
 /**
  * Holding up or down, standing still: the camera pulls back by PEEK_ZOOM (so even
  * pinned under the ceiling or on the ground floor, more of the room shows) and looks
@@ -126,15 +144,20 @@ function ceilingCap(dist, low, bounds) {
 /**
  * Lead (tiles, signed) of an upright phone's follow camera over the hero (GP-5): the
  * usual min(1.5, 30 % of the width) in the facing direction, plus RUN_AHEAD seconds of
- * the running speed `run`, at most RUN_REACH of the width; plus the camera's lag behind
+ * the running speed `run`, at most RUN_REACH of the width (the standing part never so
+ * far that the hero's back nears the edge, AV-22); plus the camera's lag behind
  * that speed, so the view settles that far ahead of a runner.
  * @param {number} visW @param {number} facing @param {number} run
  */
 export function portraitLead(visW, facing, run) {
+  // The hero's back stays EDGE_KEEP of the width in from the edge (AV-22).
+  // The hero's back stays EDGE_KEEP of the width in from the edge (AV-22): the standing
+  // lead stops short of it; a runner's is held there by Camera#update.
+  const keep = visW * (0.5 - EDGE_KEEP) - HERO_HALF;
   const reach = visW * RUN_REACH;
   const lead = Math.max(
     -reach,
-    Math.min(reach, facing * Math.min(1.5, visW * 0.3) + run * RUN_AHEAD),
+    Math.min(reach, facing * Math.min(1.5, visW * 0.3, keep) + run * RUN_AHEAD),
   );
   return lead + run / FOLLOW_RATE;
 }
@@ -146,7 +169,7 @@ export function portraitLead(visW, facing, run) {
  * touch pads); outdoors such a view is centred on the level. Upright phones lead
  * further ahead, more for a runner ({@link portraitLead}).
  * @param {number} aspect @param {number} visH
- * @param {{x: number, y: number, facing: number, low?: number}} focus
+ * @param {{x: number, y: number, facing: number, low?: number, drop?: number | null, pads?: number}} focus
  * @param {{w: number, h: number, sky?: number}} bounds
  * @param {number} [look] Extra vertical offset (tiles): negative looks down (falls).
  * @param {number} [hud] Tiles at the top of the view hidden under the HUD: the top of
@@ -163,7 +186,10 @@ export function cameraTarget(aspect, visH, focus, bounds, look = 0, hud = 0, run
     x1 = bounds.w - visW / 2 + 0.5;
   const tx = x0 > x1 ? bounds.w / 2 : Math.max(x0, Math.min(x1, focus.x + lead));
   const cap = ceilingCap(visH / 2 / TAN, focus.low ?? 0, bounds) + Math.min(hud, CEILING_SHOW);
-  const y0 = visH / 2 + 0.6,
+  // At the rim of a drop on a touch screen, the bottom of the view may go as far below
+  // the floor as the pads are tall: cables on the bottom row show above them (AV-21).
+  const pads = focus.drop === null || focus.drop === undefined ? 0 : (focus.pads ?? 0);
+  const y0 = visH / 2 + 0.6 - pads,
     y1 = Math.min(cap, bounds.h - visH / 2 + 0.3 + (bounds.sky ?? 0) + hud);
   const ty =
     y0 > y1
@@ -200,13 +226,29 @@ export function dropHeight(drop, y, baseH, levelH) {
 /**
  * How far down the camera looks (tiles, ≤ 0) so the bottom of a drop ahead, at world
  * height `drop`, shows above the bottom edge of a view `visH` tiles tall centred on the
- * usual follow target (`y` + 2.2), the hero's head kept in (GP-6). No drop: 0.
+ * usual follow target (`y` + 2.2), the hero's head kept in (GP-6). On a touch screen the
+ * bottom `pads` tiles are under the touch pads: the drop shows above them (AV-21), with
+ * no zoom (RA-8). No drop: 0.
  * @param {number | null | undefined} drop @param {number} y Followed height. @param {number} visH
+ * @param {number} [pads] Tiles at the bottom of the view under the touch pads.
  */
-export function dropLook(drop, y, visH) {
+export function dropLook(drop, y, visH, pads = 0) {
   if (drop === null || drop === undefined) return 0;
-  const most = visH / 2 + 2.2 - DROP_HEAD;
-  return Math.max(-most, Math.min(0, drop + visH / 2 - DROP_SPARE - (y + 2.2)));
+  // `y` is lowered by the pads' height (main.js touchLift): the head is that much higher.
+  const most = visH / 2 + 2.2 - DROP_HEAD - pads;
+  return Math.max(-most, Math.min(0, drop + visH / 2 - DROP_SPARE - pads - (y + 2.2)));
+}
+
+/**
+ * How far up the camera looks (tiles, ≥ 0) so a ceiling panel whose middle is at world
+ * height `top` shows under the top edge of a view `visH` tiles tall centred on the
+ * usual follow target (`y` + 2.2), the feet kept in (JN-8). No panel: 0.
+ * @param {number | null | undefined} top @param {number} y Followed height. @param {number} visH
+ */
+export function ceilingLook(top, y, visH) {
+  if (top === null || top === undefined) return 0;
+  const most = (FEET_THREAT * visH) / 2 - 2.2;
+  return Math.max(0, Math.min(most, top + CEILING_SPARE - visH / 2 - (y + 2.2)));
 }
 
 /**
@@ -286,10 +328,13 @@ export class Camera {
   /**
    * @param {number} dt
    * @param {number} aspect
-   * @param {{x: number, y: number, facing: number, visH?: number, low?: number, peek?: number, drop?: number | null}} focus
+   * @param {{x: number, y: number, facing: number, visH?: number, low?: number, peek?: number, drop?: number | null, ceiling?: {x: number, y: number} | null, pads?: number}} focus
    *   Hero centre and facing (visH: visible height override; low: 0–1, a low camera looking
    *   up, for a director's entrance; peek: 1 / -1 to look up / down, see sim.js lookAround;
-   *   drop: height of the bottom of a drop ahead to show before the jump, see world.js dropAhead).
+   *   drop: height of the bottom of a drop ahead to show before the jump, see world.js
+   *   dropAhead; ceiling: middle of a ceiling panel about to fall near the hero, see
+   *   world.js ceilingThreat; pads: tiles at the bottom of the view under the touch pads,
+   *   main.js touchLift, so the bottom of a drop shows above them).
    * @param {{w: number, h: number, sky?: number}} bounds Level size in tiles; `sky`: tiles of
    *   open sky above the level the camera may rise into (open-air stages, no ceiling), so a
    *   hero standing on the highest ledge still jumps in full view below the HUD.
@@ -320,22 +365,45 @@ export class Camera {
       else this.vx += (dx / dt - this.vx) * (1 - Math.exp(-dt / 0.1));
       this.fx = follow ? focus.x : NaN;
     }
-    // Peeking wins; otherwise the deeper of a fall's look and a drop ahead's (GP-6).
-    const ahead = dropLook(drop, focus.y, fitH);
+    // Peeking wins; then a panel about to fall (JN-8); otherwise the deeper of a fall's
+    // look and a drop ahead's (GP-6).
+    const panel = follow && !peek ? (focus.ceiling ?? null) : null;
+    const threat = panel !== null;
+    const up = panel ? ceilingLook(panel.y, focus.y, fitH) : 0;
+    const ahead = dropLook(drop, focus.y, fitH, focus.pads ?? 0);
     const look =
-      Math.min(fallLook(this.vy), ahead) +
+      (threat ? up : Math.min(fallLook(this.vy), ahead)) +
       (peek > 0 ? PEEK_UP : peek < 0 ? -PEEK_DOWN : 0) +
       (visH - fitH) / 2;
-    const [tx, ty] = cameraTarget(aspect, visH, focus, bounds, look, visH * band, this.vx);
+    const aim = cameraTarget(aspect, visH, focus, bounds, look, visH * band, this.vx);
+    const ty = aim[1];
+    let tx = aim[0];
+    // The panel stays across the view too (an upright phone's lead could leave it out).
+    if (panel) {
+      const side = (visH * aspect) / 2 - CEILING_SIDE;
+      tx = Math.max(panel.x - side, Math.min(panel.x + side, tx));
+    }
     const k = 1 - Math.exp(-dt * FOLLOW_RATE);
     // On a long fall the camera also catches up faster, so the hero never sinks off the bottom.
     const ky =
       1 - Math.exp(-dt * (FOLLOW_RATE + Math.min(4, Math.max(0, -this.vy - FALL_LOOK) * 0.5)));
     this.x += (tx - this.x) * k;
+    // An upright phone never leaves a runner at the edge of the screen (AV-22).
+    if (follow && aspect < 1) {
+      const keep = this.dist * TAN * aspect * (1 - 2 * EDGE_KEEP) - HERO_HALF;
+      const half = visH * aspect * 0.5;
+      // The building's ends still win (cameraTarget's bounds).
+      this.x = Math.max(
+        Math.min(focus.x - keep, bounds.w + 0.5 - half),
+        Math.min(Math.max(focus.x + keep, half - 0.5), this.x),
+      );
+    }
     this.y += (ty - this.y) * ky;
     // The followed hero never sinks off the bottom: down a pit or into the void, the
     // camera goes down with them, below the floor if it must, until the very end (JN-4).
-    if (follow && peek <= 0) this.y = Math.min(this.y, focus.y + FEET_LOW * this.dist * TAN);
+    // A panel about to fall overhead lets the feet go a little lower (JN-8).
+    if (follow && peek <= 0)
+      this.y = Math.min(this.y, focus.y + (threat ? FEET_THREAT : FEET_LOW) * this.dist * TAN);
     this.dist += (dist - this.dist) * k;
     this.low += ((focus.low ?? 0) - this.low) * k;
     // While the framing eases (zooming out, rising from a low angle), keep the sky out.

@@ -310,7 +310,8 @@ export function stepVisio(s, t) {
     t.t = 0;
     emit(s, 'telegraph', t.x, t.y + 1.8);
   } else if (t.state === 'ring' && t.t > 0.45) {
-    s.things.push(make('invite', t.x + t.dir * 0.6, t.y + 1.15, { vx: t.dir * 6, state: 'fly' }));
+    const x0 = t.x + t.dir * 0.6;
+    s.things.push(make('invite', x0, t.y + 1.15, { vx: t.dir * 6, state: 'fly', home: x0 }));
     emit(s, 'invite', t.x, t.y + 1.4);
     t.state = 'idle';
     t.t = 0;
@@ -318,10 +319,28 @@ export function stepVisio(s, t) {
   if (hurtsIn(hero, t, 0.3, VISIO_HURT)) knock(s, hero, t.x, 'visio');
 }
 
-/** Meeting invite and paper projectiles fly flat; KPI slides arc. @param {Sim} s @param {Thing} t */
+/**
+ * A meeting invite fades out INVITE_REACH tiles from the video call it came from (JN-11):
+ * it never crosses a whole room to strike a hero who has moved on.
+ */
+export const INVITE_REACH = 8;
+/** The checkpoint each invite in flight was sent under (JN-11). @type {WeakMap<Thing, unknown>} */
+const sentUnder = new WeakMap();
+
+/**
+ * Meeting invite and paper projectiles fly flat; KPI slides arc. An invite also fades out
+ * past INVITE_REACH, or once the hero badges in (a new checkpoint) after it was sent.
+ * @param {Sim} s @param {Thing} t
+ */
 export function stepInvite(s, t) {
   t.x += t.vx * DT;
-  if (t.t > 3 || solid(s, Math.floor(t.x + Math.sign(t.vx) * 0.2), Math.floor(t.y))) {
+  if (t.kind === 'invite' && !sentUnder.has(t)) sentUnder.set(t, s.checkpoint);
+  if (
+    t.t > 3 ||
+    (t.kind === 'invite' &&
+      (Math.abs(t.x - (t.home ?? t.x)) > INVITE_REACH || sentUnder.get(t) !== s.checkpoint)) ||
+    solid(s, Math.floor(t.x + Math.sign(t.vx) * 0.2), Math.floor(t.y))
+  ) {
     t.alive = false;
     emit(s, 'poof', t.x, t.y);
   } else if (s.hero.state !== 'dead' && grazes(s.hero, t, 0.2, 0.15)) {
