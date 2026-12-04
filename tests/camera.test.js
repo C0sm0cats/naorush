@@ -451,7 +451,8 @@ describe('the bottom of a drop shows before the jump (GP-6)', () => {
           }
         }
     }
-    expect(pits).toBeGreaterThanOrEqual(13);
+    // 12 since tour 14: one deep cable pit became a one-step well under a lift (IN-24).
+    expect(pits).toBeGreaterThanOrEqual(12);
   });
 
   it('shows the cables of every deep pit above the touch pads on an upright phone (AV-21)', () => {
@@ -506,7 +507,8 @@ describe('the bottom of a drop shows before the jump (GP-6)', () => {
           }
         }
     }
-    expect(pits).toBeGreaterThanOrEqual(13);
+    // 12 since tour 14: one deep cable pit became a one-step well under a lift (IN-24).
+    expect(pits).toBeGreaterThanOrEqual(12);
   });
 
   it('frames as before away from a drop, and looks no further than needed', () => {

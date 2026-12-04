@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CAMPAIGN, LEVELS, ROOM_W } from '../src/data/levels/index.js';
 import { LCP7 } from '../src/data/levels/lcp7.js';
-import { HERO, TILE, createSim, setHardcore, step, tileAt } from '../src/game/sim.js';
+import { HERO, HERO_STATS, TILE, createSim, setHardcore, step, tileAt } from '../src/game/sim.js';
 import { solve } from '../src/game/solver.js';
 import { bot, slicePlan } from './kit/bot.js';
+import { peakRooms } from './kit/index.js';
 
 const HEROES = /** @type {const} */ (['kevin', 'charline']);
 
@@ -365,17 +366,6 @@ describe('the story’s difficulty curve', () => {
 });
 
 /**
- * DF-13: a room is a peak of a death map only above twice the stage's mean and at one
- * death per run or more, over three runs at least (below that, it is noise).
- * @param {number[]} deaths Deaths in each room, all runs together. @param {number} runs
- */
-function peakRooms(deaths, runs) {
-  if (runs < 3) return [];
-  const mean = deaths.reduce((a, b) => a + b, 0) / deaths.length;
-  return deaths.flatMap((d, room) => (d > 2 * mean && d / runs >= 1 ? [room] : []));
-}
-
-/**
  * The imperfect bot's deaths per run on a story stage, both heroes, room by room as
  * `node scripts/kit.js deaths --slice` plays it (same plan, options and seeds), the
  * duel left out (DF-12: the bot's fight budget is a known limit).
@@ -474,6 +464,109 @@ describe('every stage', () => {
           if (level.open) expect(sim.hero.y, why).toBeGreaterThan(badge.y - 1);
           expect(sim.hero.hearts, why).toBe(hearts);
         }
+  });
+});
+
+describe('the rooftop’s void and cables (DF-14)', () => {
+  const ROOF = /** @type {import('../src/data/levels/index.js').Level} */ (
+    LEVELS.find((l) => l.id === 'rooftop')
+  );
+  const IDLE = { left: false, right: false, up: false, down: false, jump: false, fire: false };
+  const roomX = (/** @type {string} */ name) => ROOF.rooms.indexOf(name) * ROOM_W;
+  /** A column open down to the foot of the map: the void. @param {number} c */
+  const isVoid = (/** @type {import('../src/game/sim.js').Sim} */ s, /** @type {number} */ c) =>
+    [0, 1, 2].every((r) => tileAt(s, c, r) !== TILE.SOLID);
+
+  it('Sortie de secours: a jump that bumps the clim behind the cables drops onto a floor, never back into them', () => {
+    // Kévin died there 4 times a run (tour 14): a short or low jump over the cable strip
+    // hit the clim's face and slid down into the cables. A floor tile now parts them
+    // (dying jumps from x 23 to the rim: Kévin 199 → 166 of 704, Charline 222 → 160;
+    // those that bump the clim: 66 and 94 died, now none).
+    const probe = createSim(ROOF, 'kevin');
+    const x0 = roomX('Sortie de secours');
+    const cable = Array.from({ length: ROOM_W }, (_, i) => x0 + i).find(
+      (c) => tileAt(probe, c, 2) === TILE.HAZARD,
+    );
+    if (cable === undefined) throw new Error('no cable strip at the Sortie de secours');
+    for (const hero of HEROES) {
+      let bumps = 0;
+      for (let x = cable - 5; x <= cable - HERO.w - 0.03; x += 0.05)
+        for (const press of [2, 4, 6, 8, 10, 12, 16, 30]) {
+          const s = createSim(ROOF, hero);
+          Object.assign(s.hero, {
+            x,
+            y: 3,
+            vx: HERO_STATS[hero].run,
+            state: 'ground',
+            facing: 1,
+            invuln: 0,
+          });
+          let bumped = false;
+          for (let i = 0; i < 90; i++) {
+            step(s, { ...IDLE, right: true, jump: i < press });
+            if (s.hero.state === 'air' && s.hero.vx === 0) bumped = true;
+            if (s.deaths || (i > press && s.hero.state === 'ground')) break;
+          }
+          if (!bumped) continue;
+          bumps++;
+          expect(s.deaths, `${hero}, jump from x ${x.toFixed(2)}, ${press} frames`).toBe(0);
+        }
+      expect(bumps, hero).toBeGreaterThan(20);
+    }
+  });
+
+  it.each([
+    // Under the lift that docks at a rim, a floor one tile down instead of the void or
+    // the cables (tour 14, kit.js deaths --slice, 3 runs): rooftop Terrasse haute, Kévin
+    // 5.0 → 1.7 deaths a run; Séminaire Scène and Intercontrat Escalier des étagères (DF-9,
+    // DF-15) after GP-9.
+    ['rooftop', 77],
+    ['seminaire', 130],
+    ['intercontrat', 86],
+    ['ts', 30],
+  ])('%s: missing the lift at x %d drops into a shallow well, never a death (IN-24)', (id, x) => {
+    const level = /** @type {import('../src/data/levels/index.js').Level} */ (
+      LEVELS.find((l) => l.id === id)
+    );
+    const lift = /** @type {NonNullable<typeof level.lifts>[number]} */ (
+      level.lifts?.find((l) => l.x === x)
+    );
+    const period = lift.period ?? 5;
+    for (const hero of HEROES)
+      for (let t = 0; t < period; t += 0.1) {
+        const s = createSim(level, hero);
+        s.doorOpen = true;
+        while (s.time < t) step(s, IDLE);
+        Object.assign(s.hero, { x: lift.x - HERO.w - 0.05, y: lift.y, vx: 0, state: 'ground' });
+        // Walks off the rim, then lets go: on the deck or in the well.
+        for (let i = 0; i < 30 && s.hero.state === 'ground' && !s.onLift; i++)
+          step(s, { ...IDLE, right: true });
+        for (let i = 0; i < 90 && s.hero.state !== 'ground'; i++) step(s, IDLE);
+        const why = `${hero}, ${t.toFixed(1)} s into the lift's run`;
+        expect(s.deaths, why).toBe(0);
+        expect(s.hero.y, why).toBeGreaterThanOrEqual(lift.y - 1);
+        if (s.onLift) continue;
+        // From the well, a jump back to the left lands on the rim.
+        for (let i = 0; i < 60; i++) step(s, { ...IDLE, left: i < 20, jump: i < 12 });
+        expect(s.deaths, why).toBe(0);
+        expect(s.hero.y, why).toBe(lift.y);
+        expect(s.hero.x, why).toBeLessThan(lift.x);
+      }
+  });
+
+  it('Toit végétalisé: no sprinkler sprays the rim of a gap', () => {
+    // A spray on the landing edge knocked Charline back into the gap she had just
+    // cleared (tour 14). The heads hang over solid roof, two tiles off any gap (water hits
+    // on jumps across the garden's gaps: 648 → 393 for Kévin, 660 → 462 for Charline).
+    const s = createSim(ROOF, 'kevin');
+    const x0 = roomX('Toit végétalisé');
+    const heads = s.things.filter((t) => t.kind === 'sprinkler' && t.x >= x0 && t.x < x0 + ROOM_W);
+    expect(heads.length).toBe(3);
+    for (const t of heads) {
+      const c = Math.floor(t.x);
+      expect(isVoid(s, c), `sprinkler x ${t.x}`).toBe(false);
+      for (const d of [-1, 1]) expect(isVoid(s, c + d), `sprinkler x ${t.x}`).toBe(false);
+    }
   });
 });
 
