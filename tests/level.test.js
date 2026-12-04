@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { Camera } from '../src/app/camera.js';
 import { CAMPAIGN, LEVELS, ROOM_W } from '../src/data/levels/index.js';
 import { LCP7 } from '../src/data/levels/lcp7.js';
 import { HERO, HERO_STATS, TILE, createSim, setHardcore, step, tileAt } from '../src/game/sim.js';
 import { solve } from '../src/game/solver.js';
 import { bot, slicePlan } from './kit/bot.js';
 import { peakRooms } from './kit/index.js';
+import { SCREENS, followFocus } from './kit/witness.js';
 
 const HEROES = /** @type {const} */ (['kevin', 'charline']);
 
@@ -566,6 +568,71 @@ describe('the rooftop’s void and cables (DF-14)', () => {
       const c = Math.floor(t.x);
       expect(isVoid(s, c), `sprinkler x ${t.x}`).toBe(false);
       for (const d of [-1, 1]) expect(isVoid(s, c + d), `sprinkler x ${t.x}`).toBe(false);
+    }
+  });
+});
+
+describe('a hero in front of the scenery (JN-15)', () => {
+  it('COPIL, Salle Erdre: the glass block never hides more than a quarter of a hero leaning on it', () => {
+    // Every solid tile is built out to z 1.4, in front of the hero (z 0 to 0.3): a block
+    // that a hero walks into, right of the hero, hides their front half when the camera
+    // looks ahead. The 3-tile glass cabinet hid 40 % of the hero on a PC, 20 % on a phone,
+    // while the vacuum hit them (tour 14, joueur naïf): one tile high, 20 % and 11 %.
+    const FRONT = 1.4;
+    const level = /** @type {import('../src/data/levels/index.js').Level} */ (
+      LEVELS.find((l) => l.id === 'copil')
+    );
+    /** @type {number[]} */
+    const solid = [TILE.SOLID, TILE.CRATE];
+    /** Share of the hero's front that solid tiles hide from the eye. */
+    const hidden = (
+      /** @type {import('../src/game/sim.js').Sim} */ s,
+      /** @type {number[]} */ eye,
+    ) => {
+      let k = 0;
+      for (let i = 0; i <= 4; i++)
+        for (let j = 0; j <= 8; j++) {
+          const px = s.hero.x + (HERO.w * i) / 4;
+          const py = s.hero.y + (HERO.h * j) / 8;
+          const t = (FRONT - 0.3) / (eye[2] - 0.3);
+          for (let u = 0; u <= 20; u++) {
+            const x = px + (t * (eye[0] - px) * u) / 20;
+            const y = py + (t * (eye[1] - py) * u) / 20;
+            if (solid.includes(tileAt(s, Math.floor(x), Math.floor(y)))) {
+              k++;
+              break;
+            }
+          }
+        }
+      return k / 45;
+    };
+    for (const hero of HEROES) {
+      const s = createSim(level, hero);
+      s.assist = true;
+      // Past the table, walking into the glass block, leaning on it, then back a little.
+      Object.assign(s.hero, { x: 13, y: 3, vx: 0, vy: 0, state: 'ground' });
+      const cams = Object.values(SCREENS).map((sc) => ({ ...sc, cam: new Camera() }));
+      for (const c of cams) c.cam.snap(s.hero.x, s.hero.y + 3);
+      for (let f = 0; f < 360; f++) {
+        step(s, {
+          left: f >= 300,
+          right: f < 300,
+          up: false,
+          down: false,
+          jump: false,
+          fire: false,
+        });
+        for (const c of cams) {
+          const out = c.cam.update(1 / 60, c.aspect, followFocus(s, c.lift, c.aspect), {
+            w: s.w,
+            h: s.h,
+            sky: 0,
+          });
+          expect(hidden(s, out.eye), `${hero} at x ${s.hero.x.toFixed(2)}`).toBeLessThanOrEqual(
+            0.25,
+          );
+        }
+      }
     }
   });
 });

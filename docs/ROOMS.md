@@ -91,7 +91,7 @@ Le siège régional : visios, vidéoprojecteurs et la vanne qui coupe les sprink
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | Salle Erdre | Monter sur la table de réunion | L’aspirateur sert de tremplin (rappel) | Rien | — | Toute la salle | — |
+| 0 | Salle Erdre | Monter sur la table de réunion | L’aspirateur sert de tremplin (rappel) : enfermé entre la table et une console vitrée basse (une case, elle ne cache pas le héros), il mène aux tickets du haut | Rien | Les tickets au-dessus de la console | Toute la salle | — |
 | 1 | Couloir des visios | Un couloir d’appels | — | Collègue, visio, tiroir en bas, deux sprinklers en haut | — | — | Charline : sur la mezzanine (x 32, y 8) |
 | 2 | Salle de crise | Deux stagiaires et une visio en hauteur | — | Stagiaires qui foncent, invitations d’en haut | — | Mezzanine du haut | — |
 | 3 | Grande salle du COPIL | La table balayée par les slides | Vidéoprojecteur (bulle) | Deux vidéoprojecteurs, stagiaire sur la table, dalles de plafond, trappe au-dessus des câbles | La trappe au bout de la table | Badge x 61 | — |
