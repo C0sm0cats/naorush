@@ -64,22 +64,22 @@ Chacun a ses propres répliques, dans les dialogues comme dans les interludes.
 
 ## Commandes
 
-| Action                          | Clavier                    | Manette      | Mobile |
-| ------------------------------- | -------------------------- | ------------ | ------ |
-| Courir                          | ← →                        | Stick, croix | ◀ ▶    |
-| Sauter, s’accrocher à un rebord | Espace                     | A            | SAUT   |
-| Grimper, lire un tableau blanc  | ↑                          | Haut         | ▲      |
-| Lâcher le rebord                | ↓                          | Bas          | ▼      |
-| Regarder autour                 | ↑ ou ↓ maintenu, à l’arrêt | Haut ou bas  | ▲ ou ▼ |
-| Lancer un compte rendu          | X                          | X ou Y       | CR     |
-| Pause                           | Échap                      | Start        | ❚❚     |
-| Retour dans les menus           | Échap                      | B            | Fermer |
+| Action                            | Clavier                    | Manette      | Mobile |
+| --------------------------------- | -------------------------- | ------------ | ------ |
+| Courir                            | ← →                        | Stick, croix | ◀ ▶    |
+| Sauter, s’accrocher à un rebord   | Espace                     | A            | SAUT   |
+| Grimper, lire un tableau blanc    | ↑                          | Haut         | ▲      |
+| Lâcher le rebord                  | ↓                          | Bas          | ▼      |
+| Regarder autour                   | ↑ ou ↓ maintenu, à l’arrêt | Haut ou bas  | ▲ ou ▼ |
+| Lancer un compte rendu            | X                          | X ou Y       | CR     |
+| Pause (aussi pendant un dialogue) | Échap                      | Start        | ❚❚     |
+| Retour dans les menus             | Échap                      | B            | Fermer |
 
 **Chrono à découpes.** À l’entrée de chaque salle, une pastille « ⏱ 0:22,5 » donne ton temps de la salle et le compare à ton meilleur passage. Il faut donc deux passages d’une même étape pour voir une comparaison ; les résultats ajoutent alors une ligne « Salle par salle ». Un temps à égalité s’affiche en gris (« ±0,0 s ») ; tant que ton record n’est pas plus rapide que la route de référence, la pastille compare à celle-ci (« réf. »).
 
 **Post-it d’entraide.** Quand tu repars au badge, le héros dit ce qui l’y a renvoyé et un post-it jaune marque l’endroit. Le toast de mort nomme la cause : câbles, vide, chute ou trappe. À essayer : au parking, les câbles vers la colonne 83. Les fosses à câbles sont lisibles de loin : étincelles, lueur rouge au bord et deux voyants rouges sur le mur de la plus proche (une lueur lente à la place des flashs si l’option Flashs est coupée).
 
-Badge aux bornes Chronotime : en cas de pépin, tu repars de là. Les ramettes de papier rechargent les comptes rendus, les cafés rendent un cœur. Chaque piège prévient (une secousse, un voyant, une goutte), avec une marque au sol là où ça va tomber (poussière sous une dalle de plafond, anneau sous un arroseur), et se répète à l’identique au deuxième essai. Un orteil ou une épaule qui effleure un stagiaire ou un piège ne blesse pas, et après chaque badge tu as une seconde de course libre. Gare aux flaques signalées par un panneau jaune et au sol sous les sprinklers : ça glisse, il faut freiner plus tôt. La progression est sauvegardée à chaque étape, et en pause la musique passe en attente téléphonique.
+Badge aux bornes Chronotime : en cas de pépin, tu repars de là. Les ramettes de papier rechargent les comptes rendus, les cafés rendent un cœur. Chaque piège prévient (une secousse, un voyant, une goutte), avec une marque au sol là où ça va tomber (poussière sous une dalle de plafond, anneau sous un arroseur), et se répète à l’identique au deuxième essai. **Point de chute** : en plein saut, une marque annonce où tu vas retomber, chevron blanc si c’est sûr, double chevron ambre si ça coûte un cœur, croix rouge si c’est le badge (une plaque « plus bas » au bord de l’écran quand le sol est hors champ). Après une chute, des empreintes cyan rejouent ton dernier essai. Sous les nacelles qui accostent un rebord, un puits d’une marche rattrape celui qui les rate : on perd un saut, pas une vie. Un orteil ou une épaule qui effleure un stagiaire ou un piège ne blesse pas, et après chaque badge tu as une seconde de course libre. Gare aux flaques signalées par un panneau jaune et au sol sous les sprinklers : ça glisse, il faut freiner plus tôt. La progression est sauvegardée à chaque étape, et en pause la musique passe en attente téléphonique.
 
 ## Pour rejouer
 
@@ -97,7 +97,7 @@ Badge aux bornes Chronotime : en cas de pépin, tu repars de là. Les ramettes d
 
 - **Mode détente** : aucun cœur perdu, jamais de fin de partie ; une chute ramène simplement au dernier badge.
 - **Vitesse du jeu** : normale, réduite (80 %) ou très réduite (65 %), hors défi du jour.
-- **Options** : volumes, secousses de l’écran, flashs, contraste élevé, vibrations, taille des boutons tactiles, touches personnalisables. Les réglages « réduire les animations » et « contraste élevé » du système sont repris par défaut.
+- **Options** : volumes, secousses de l’écran, flashs, contraste élevé, vibrations, taille des boutons tactiles, touches personnalisables, et pour la manette la zone morte du stick (si le tien dérive) et les boutons de saut et de compte rendu à ta main. Les réglages « réduire les animations » et « contraste élevé » du système sont repris par défaut.
 - **Repères renforcés** : contours hachurés sur tout ce qui blesse, et des avertissements qui se lisent à la forme, pas seulement à la couleur.
 - **Sous-titres des sons** : chaque bruit d’alerte s’écrit entre crochets, du côté d’où il vient (« [Imprimante qui chauffe →] »).
 - **Astuces à tes touches** : les conseils nomment les touches que tu as choisies, les boutons de ta manette ou ceux de l’écran tactile.
