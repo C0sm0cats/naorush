@@ -411,6 +411,33 @@ function wetGlint(view, x0, x1, y, t) {
   out.push(view.glow(x0 + (x1 - x0) * k, y + 0.03, 0.05, 0.05, GLINT));
 }
 
+/** JN-14: the shine on a sprinkler's wet tiles (tiles: reach either side, height, depth). */
+export const WET_SHINE = Object.freeze({ reach: WET.reach + 0.25, high: 0.05, z: 0.95 });
+const WET_SHINE_TINT = [0.55, 1.15, 1.75];
+
+/**
+ * A sprinkler's wet floor, said at once (JN-14): the yellow « Attention sol glissant »
+ * sign on the side the hero comes from, a shining strip along the front of the wet tiles
+ * and a sheen on them. Three items.
+ * @param {import('./scene.js').LevelView} view @param {Sim} sim @param {number} x
+ * @param {number} y Floor top. @param {number} t
+ */
+function wetWarn(view, sim, x, y, t) {
+  const side = sim.hero.x + HERO.w / 2 < x ? -1 : 1;
+  at(view.things.wetSign, x + side * (WET_SHINE.reach + 0.45), y, -0.75);
+  const k = 0.85 + 0.15 * Math.sin(t * 3);
+  const w = 2 * WET_SHINE.reach;
+  lit(
+    view.cube,
+    x,
+    y + WET_SHINE.high / 2,
+    WET_SHINE.z,
+    pool.tint(WET_SHINE_TINT[0] * k, WET_SHINE_TINT[1] * k, WET_SHINE_TINT[2] * k),
+    scaling(w, WET_SHINE.high, 0.03, E1),
+  );
+  lit(view.cube, x, y + 0.008, 0, WET_SHINE_TINT, scaling(w, 0.01, 1.6, E1));
+}
+
 /** « Flashs » and « Contraste élevé » for the current drawThing() call (see drawPrefs). */
 let markFlash = true,
   markStrong = false;
@@ -761,6 +788,9 @@ export function drawThing(view, items, sim, th, t) {
       if (th.state === 'on') wetFloor(view, th.x, th.y0 ?? 0, 0.95 + Math.sin(t * 30) * 0.04, t);
       else if (wetSpan(sim, th))
         wetFloor(view, th.x, th.y0 ?? 0, 0.95 - 0.25 * (sinceSpray(sim, th) / WET.after), t);
+      // JN-14: from the moment there is water on the floor, it says « slippery »: the
+      // yellow sign the standing puddles have, on the hero's side, and the wet tiles shine.
+      if (wetSpan(sim, th)) wetWarn(view, sim, th.x, th.y0 ?? 0, t);
       break;
     }
     case 'puddle': {
@@ -966,7 +996,7 @@ export function drawThing(view, items, sim, th, t) {
       }
       break;
     case 'invite':
-      at(P.invite, th.x, th.y, 0, rotationZ(Math.sin(th.t * 12) * 0.2, E1));
+      drawInvite(view, th);
       projectileCues(view, th, 0.3, -0.2, 0.2, t);
       break;
     case 'rack':
@@ -981,6 +1011,52 @@ export function drawThing(view, items, sim, th, t) {
   // Don't keep the last level's lists alive between frames.
   out = NO_ITEMS;
   pool = FRESH;
+}
+
+// JN-13: a little white envelope at hip height read as part of a white office wall: the
+// player lost a heart without seeing it come. Bigger, on a violet badge with a dark rim
+// (the visio's colour), with a streak behind it the way it flies.
+export const INVITE_LOOK = Object.freeze({
+  /** Scale of the envelope model. */
+  scale: 1.6,
+  /** The badge behind it (tiles) and its dark rim. */
+  badge: [0.78, 0.58],
+  rim: 0.06,
+  /** Streak: bars behind the envelope, the first this long (tiles), each shorter. */
+  streak: 3,
+  length: 0.5,
+});
+const INVITE_BADGE = [0.35, 0.1, 0.8];
+const INVITE_RIM = [0.03, 0.02, 0.06];
+const INVITE_STREAK = [0.45, 0.2, 0.95];
+
+/**
+ * The visio invitation in flight (JN-13): rim, badge, envelope, streak. Six items.
+ * @param {import('./scene.js').LevelView} view @param {Thing} th
+ */
+function drawInvite(view, th) {
+  const L = INVITE_LOOK;
+  const tilt = Math.sin(th.t * 12) * 0.2;
+  const bw = L.badge[0],
+    bh = L.badge[1];
+  lit(
+    view.cube,
+    th.x,
+    th.y,
+    -0.08,
+    INVITE_RIM,
+    rotationZ(tilt, E1),
+    scaling(bw + 2 * L.rim, bh + 2 * L.rim, 0.02, E2),
+  );
+  lit(view.cube, th.x, th.y, -0.05, INVITE_BADGE, rotationZ(tilt, E1), scaling(bw, bh, 0.03, E2));
+  at(view.props.invite, th.x, th.y, 0, rotationZ(tilt, E1), scaling(L.scale, L.scale, L.scale, E2));
+  const back = -Math.sign(th.vx || 1);
+  const x = th.x + back * (bw / 2 + 0.12);
+  for (let i = 0; i < L.streak; i++) {
+    const len = L.length * (1 - i * 0.28);
+    const y = th.y + (i - 1) * 0.14;
+    lit(view.cube, x + (back * len) / 2, y, -0.06, INVITE_STREAK, scaling(len, 0.05, 0.03, E1));
+  }
 }
 
 // ---- Boss duels ------------------------------------------------------------------------
@@ -2069,8 +2145,23 @@ export const LANDING_MARK = Object.freeze({
   pulse: 6,
   /** « Contraste élevé »: bigger, on a dark plate. */
   strong: 1.35,
+  /**
+   * AV-23: held on the edge of the view, the mark stands on a dark plate with a light rim
+   * (it would read as part of the scenery behind otherwise), the cross over a small white
+   * chevron « further down ». Plate size (tiles) and rim width.
+   */
+  plate: 0.95,
+  rim: 0.07,
 });
 const MARK_PLATE = [0.03, 0.03, 0.045];
+const MARK_RIM = [1.35, 1.35, 1.3];
+
+/**
+ * AV-24: share of the screen's height (0 to 1) a banner covers at the bottom of the view,
+ * written by the HUD while its help banner shows there (hud.js); the mark held on the
+ * bottom edge rises above it.
+ */
+export const screenBands = { bottom: 0 };
 /** The warning colours, saturated (a brighter red turns salmon through the tone curve). */
 const MARK_SAFE = [1.8, 1.8, 1.75];
 const MARK_HEART = [1.6, 0.55, 0.02];
@@ -2115,7 +2206,9 @@ export function drawLanding(view, items, sim, t) {
   if (camView.on) {
     // On an upright phone the touch buttons cover the bottom of the view: kept above them.
     const lift = camView.hw < camView.hh ? camView.hh * LANDING_MARK.upright : 0;
-    const bottom = camView.y - camView.hh + Math.max(LANDING_MARK.edge, lift);
+    // A help banner at the bottom (AV-24): above it, with the plate's half height to spare.
+    const band = screenBands.bottom > 0 ? 2 * camView.hh * screenBands.bottom + 0.55 : 0;
+    const bottom = camView.y - camView.hh + Math.max(LANDING_MARK.edge, lift, band);
     if (y < bottom) {
       y = bottom;
       edge = true;
@@ -2131,13 +2224,22 @@ export function drawLanding(view, items, sim, t) {
   if (!edge) lit(view.cube, x, y + 0.012, 0, tint, scaling(LANDING_MARK.patch * k, 0.02, 0.6, E1));
   const tip =
     y + LANDING_MARK.tip + (flashes ? LANDING_MARK.bob * Math.sin(t * LANDING_MARK.pulse) : 0);
-  if (strong)
-    lit(view.cube, x, tip + 0.2 * k, z - 0.04, MARK_PLATE, scaling(0.62 * k, 0.5 * k, 0.03, E1));
+  const mid = tip + 0.2 * k;
+  if (edge) {
+    // AV-23: dark plate, light rim, whatever lies behind.
+    const w = LANDING_MARK.plate * k,
+      r = LANDING_MARK.rim * k;
+    lit(view.cube, x, mid - 0.08 * k, z - 0.08, MARK_RIM, scaling(w + 2 * r, w + 2 * r, 0.02, E1));
+    lit(view.cube, x, mid - 0.08 * k, z - 0.05, MARK_PLATE, scaling(w, w, 0.03, E1));
+  } else if (strong)
+    lit(view.cube, x, mid, z - 0.04, MARK_PLATE, scaling(0.62 * k, 0.5 * k, 0.03, E1));
   if (p.cost === 'lethal') {
-    // A cross: no way back from there.
-    const a = LANDING_MARK.arm * 1.25 * k;
-    bar(view, x, tip + 0.2 * k, z, a, LANDING_MARK.thick * k, Math.PI / 4, tint);
-    bar(view, x, tip + 0.2 * k, z, a, LANDING_MARK.thick * k, -Math.PI / 4, tint);
+    // A cross: no way back from there; on the edge, over a chevron « further down ».
+    const a = LANDING_MARK.arm * (edge ? 1 : 1.25) * k;
+    const cy = edge ? mid + 0.06 * k : mid;
+    bar(view, x, cy, z, a, LANDING_MARK.thick * k, Math.PI / 4, tint);
+    bar(view, x, cy, z, a, LANDING_MARK.thick * k, -Math.PI / 4, tint);
+    if (edge) chevron(view, x, mid - 0.45 * k, z, 0.45 * k, MARK_RIM);
   } else {
     chevron(view, x, tip, z, k, tint);
     if (p.cost === 'heart') chevron(view, x, tip + LANDING_MARK.gap * k, z, k, tint);
@@ -2170,8 +2272,16 @@ export const TRAIL = Object.freeze({
   near: 12,
 });
 /** Sole of each hero (tiles: length, depth), white sneakers and flat ballerinas. */
-const SOLES = { kevin: [0.3, 0.12], charline: [0.24, 0.085] };
-const PRINT_TINT = [0.92, 0.94, 1.02];
+const SOLES = { kevin: [0.4, 0.18], charline: [0.32, 0.13] };
+/**
+ * IN-29 (tour 14 check): white prints read as the parking's floor markings, nobody saw
+ * them. A cyan glow instead, a ghost of the try, apart from the markings and from the
+ * warning colours; raised enough that their edge shows on a floor seen almost edge-on.
+ */
+const PRINT_TINT = [0.1, 0.5, 0.85];
+const PRINT_HIGH = 0.06;
+/** In front of the hero's plane, where nothing on the floor covers them. */
+const PRINT_Z = [0.35, 0.6];
 
 /**
  * The trail: `live` records the current try as (x, y, facing) triples in a ring;
@@ -2304,10 +2414,10 @@ export function drawTrail(view, items, sim) {
     lit(
       view.cube,
       x + f * 0.05,
-      y + 0.015,
-      j % 2 ? 0.14 : -0.06,
+      y + PRINT_HIGH / 2,
+      PRINT_Z[j % 2],
       PRINT_TINT,
-      scaling(sole[0] * k, 0.03, sole[1] * k, E1),
+      scaling(sole[0] * k, PRINT_HIGH, sole[1] * k, E1),
     );
   }
 }

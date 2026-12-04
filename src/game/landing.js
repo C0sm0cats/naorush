@@ -1,3 +1,4 @@
+import { APEX_BAND, APEX_GRAVITY, HURT_FALL, LIP, MAX_FALL } from './sim.js';
 import { DT, GRAVITY, HERO, TILE, blocked, inCables, solid, tileAt } from './world.js';
 
 /**
@@ -15,16 +16,23 @@ import { DT, GRAVITY, HERO, TILE, blocked, inCables, solid, tileAt } from './wor
  * @typedef {'none'|'floor'|'lift'|'ledge'|'cables'|'void'} LandingKind
  */
 
-/** The sim's flight constants (sim.js: HURT_FALL, MAX_FALL, APEX_BAND, APEX_GRAVITY, LIP). */
+/** The sim's flight constants, from sim.js, and the two it keeps to itself (see below). */
 export const FLIGHT = Object.freeze({
   /** A drop higher than this (tiles, from the top of the arc) costs a heart. */
-  hurt: 6.5,
-  maxFall: 22,
-  apexBand: 1.6,
-  apexGravity: 0.55,
-  lip: 0.25,
+  hurt: HURT_FALL,
+  maxFall: MAX_FALL,
+  apexBand: APEX_BAND,
+  apexGravity: APEX_GRAVITY,
+  lip: LIP,
   /** Gravity multiplier while rising with the jump key let go. */
   cut: 2.1,
+  /** sim.js COYOTE (not exported): grace after running off an edge. */
+  coyote: 0.1,
+  /**
+   * sim.js DECK_STEP (not exported, QA-10): a deck this far above the feet, met from the
+   * side while walking or in coyote time, is stepped onto (GP-9).
+   */
+  deckStep: 0.5,
 });
 
 export const LANDING = Object.freeze({
@@ -139,6 +147,7 @@ export function landingProbe(s, dir, jump, out = LANDED) {
   let facing = d || hero.facing;
   let spring = Boolean(hero.spring);
   let air = !ground0;
+  let coyote = ground0 ? FLIGHT.coyote : (hero.coyote ?? 0);
   let top = ground0 ? y : Math.max(hero.fallFrom, y);
   const x0 = x;
   /** The lift the hero rides at the start (it carries them until they walk off it). */
@@ -152,6 +161,8 @@ export function landingProbe(s, dir, jump, out = LANDED) {
     const accel = air ? st.accel * (turning ? 0.8 : 0.6) : st.accel;
     if (vx < target) vx = Math.min(target, vx + accel * DT);
     else if (vx > target) vx = Math.max(target, vx - accel * DT);
+    coyote = air ? Math.max(0, coyote - DT) : FLIGHT.coyote;
+    const xb = x;
     if (vy <= 0 || !air) spring = false;
     let g = vy > 0 && !held && !spring ? GRAVITY * FLIGHT.cut : GRAVITY;
     if (held && air && Math.abs(vy) < FLIGHT.apexBand) g *= FLIGHT.apexGravity;
@@ -180,11 +191,17 @@ export function landingProbe(s, dir, jump, out = LANDED) {
       for (let k = 0; k < nl; k++) {
         const l = s.things[LIFTS[k]];
         const ly = liftAt(l, s.time, n - 1);
-        const rise = Math.max(0, ly - liftAt(l, s.time, n - 2));
+        // How far the deck rose in the last step (on the first, as the sim last moved it).
+        const rise = Math.max(0, n === 1 ? (l.dy ?? 0) : ly - liftAt(l, s.time, n - 2));
+        const lw = l.w ?? 2;
+        // QA-10: walked onto from the side (or in coyote time), a deck a little above
+        // the feet is stepped onto, as in step().
+        const sideways =
+          (!air || coyote > 0) && (xb + HERO.w <= l.x + 0.05 || xb >= l.x + lw - 0.05);
         if (
           x + HERO.w > l.x + 0.05 &&
-          x < l.x + (l.w ?? 2) - 0.05 &&
-          y >= ly - rise - 0.02 &&
+          x < l.x + lw - 0.05 &&
+          y >= ly - rise - (sideways ? FLIGHT.deckStep : 0.02) &&
           ny <= ly &&
           !blocked(s, x, ly, HERO.w, HERO.h)
         ) {
@@ -196,7 +213,7 @@ export function landingProbe(s, dir, jump, out = LANDED) {
       }
     if (!Number.isNaN(deck)) {
       if (air) return settle(out, cost(top - deck), 'lift', x, land, top - deck, feet, n);
-      y = deck;
+      y = land;
       vy = 0;
     } else if (!blocked(s, x, ny, HERO.w, HERO.h)) {
       y = ny;

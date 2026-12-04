@@ -6,6 +6,8 @@ import {
   SHAFT_DEPTH,
   SPARK_WINDOW,
   camView,
+  INVITE_LOOK,
+  WET_SHINE,
   drawPits,
   drawThing,
   pitGlowAt,
@@ -1444,3 +1446,111 @@ describe('pit glow and shafts (AV-16, AV-17)', () => {
 
 /** The red of a pit light indoors at full pulse (data centre), for comparison. */
 const GLOW_INDOOR = 1.6;
+
+/** Relative luminance of a tint (clamped to 1). @param {number[]} c */
+const lumOf = (c) =>
+  0.2126 * Math.min(1, c[0]) + 0.7152 * Math.min(1, c[1]) + 0.0722 * Math.min(1, c[2]);
+/** WCAG contrast of two tints. @param {number[]} a @param {number[]} b */
+const ratio = (a, b) => {
+  const [x, y] = [lumOf(a), lumOf(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+};
+/** The white office wall of the COPIL corridor (JN-13), as the naive player saw it. */
+const WHITE_WALL = [0.9, 0.9, 0.9];
+
+describe('the visio invitation and the wet floor read before they cost (JN-13, JN-14)', () => {
+  const mesh = (/** @type {string} */ name) => /** @type {any} */ ({ name });
+  const view = /** @type {any} */ ({
+    things: { wetSign: mesh('wetSign'), boss: { halo: mesh('halo') } },
+    props: {
+      invite: mesh('invite'),
+      sprinkler: mesh('sprinkler'),
+      spray: mesh('spray'),
+      puddle: mesh('puddle'),
+    },
+    cube: mesh('cube'),
+    glow: () => ({ mesh: mesh('glow'), model: new Float32Array(16) }),
+  });
+
+  it('draws the invitation big, on a violet badge with a dark rim, a streak behind it (JN-13)', () => {
+    const s = sim(room(30, [['S', 2, 3]]));
+    for (const dir of [1, -1]) {
+      const th = /** @type {any} */ ({
+        kind: 'invite',
+        x: 15,
+        y: 4.15,
+        vx: dir * 6,
+        vy: 0,
+        state: 'fly',
+        t: 0.3,
+        alive: true,
+      });
+      /** @type {any[]} */
+      const items = [];
+      drawThing(view, items, s, th, 1);
+      const env = items.find((it) => it.mesh.name === 'invite');
+      expect(env).toBeDefined();
+      // Bigger than the model.
+      expect(Math.hypot(env.model[0], env.model[1])).toBeCloseTo(INVITE_LOOK.scale);
+      const cubes = items.filter((it) => it.mesh.name === 'cube');
+      // Badge and rim behind the envelope, the rim larger and dark.
+      const plates = cubes
+        .filter(
+          (it) =>
+            it.model[14] < 0 &&
+            Math.abs(it.model[13] - th.y) < 0.01 &&
+            Math.abs(it.model[12] - th.x) < 0.01,
+        )
+        .sort(
+          (a, b) =>
+            Math.abs(b.model[0]) +
+            Math.abs(b.model[4]) -
+            Math.abs(a.model[0]) -
+            Math.abs(a.model[4]),
+        );
+      expect(plates.length).toBe(2);
+      const [rim, badge] = plates;
+      // Readable on a white wall: the rim stands out from it, the badge from the rim.
+      expect(ratio(rim.tint, WHITE_WALL)).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(badge.tint, rim.tint)).toBeGreaterThanOrEqual(3);
+      // The streak: INVITE_LOOK.streak bars behind it, against the way it flies.
+      const streak = cubes.filter((it) => !plates.includes(it));
+      expect(streak.length).toBe(INVITE_LOOK.streak);
+      for (const b of streak) expect(Math.sign(b.model[12] - th.x)).toBe(-dir);
+    }
+  });
+
+  it('says « slippery » on the floor from the first frame a sprinkler wets it, never on dry floor (JN-14)', () => {
+    let wet = 0,
+      dry = 0;
+    for (const level of LEVELS) {
+      const s = createSim(level, 'kevin');
+      s.assist = true;
+      const sprinklers = s.things.filter((t) => t.kind === 'sprinkler');
+      if (!sprinklers.length) continue;
+      // Two cycles of the real simulation, every sprinkler drawn on every step.
+      for (let f = 0; f < PERIOD.sprinkler * 120; f++) {
+        step(s, IDLE);
+        for (const th of sprinklers) {
+          /** @type {any[]} */
+          const items = [];
+          drawThing(view, items, s, th, s.time);
+          const sign = items.some((it) => it.mesh.name === 'wetSign');
+          const shine = items.filter(
+            (it) => it.mesh.name === 'cube' && Math.abs(it.model[0] - 2 * WET_SHINE.reach) < 1e-6,
+          );
+          if (wetSpan(s, th)) {
+            wet++;
+            expect(sign, `${level.id} x ${th.x} at ${s.time.toFixed(2)}`).toBe(true);
+            expect(shine.length).toBe(2);
+          } else {
+            dry++;
+            expect(sign).toBe(false);
+          }
+        }
+      }
+    }
+    expect(wet).toBeGreaterThan(20);
+    expect(dry).toBeGreaterThan(wet);
+  });
+});

@@ -7,11 +7,13 @@ import {
   drawPrefs,
   drawTrail,
   landingShown,
+  screenBands,
   trackTrail,
   trail,
 } from '../src/app/draw-things.js';
 import { FLIGHT, LANDED, LANDING, landingProbe, markShown } from '../src/game/landing.js';
-import { HERO, step } from '../src/game/sim.js';
+import { LEVELS } from '../src/data/levels/index.js';
+import { HERO, TILE, createSim, step, tileAt } from '../src/game/sim.js';
 import { IDLE, fill, input, room, run, runUntil, sim } from './mechanics-kit.js';
 
 /**
@@ -364,5 +366,169 @@ describe('footprints of the last try (IN-29)', () => {
       return items[0].model[0];
     };
     expect(sole('kevin')).toBeGreaterThan(sole('charline'));
+  });
+});
+
+/** Relative luminance of a tint (clamped to 1, as the screen shows it). @param {number[]} c */
+const lum = (c) =>
+  0.2126 * Math.min(1, c[0]) + 0.7152 * Math.min(1, c[1]) + 0.0722 * Math.min(1, c[2]);
+/** WCAG contrast ratio of two tints. @param {number[]} a @param {number[]} b */
+const contrast = (a, b) => {
+  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+};
+
+describe('tour 14 checks: lifts, the edge, the banner, the prints', () => {
+  /** Every ledge a lift docks at (as tests/lifts.test.js finds them). @param {any} level */
+  function docks(level) {
+    /** @type {number[]} */
+    const FLOORS = [TILE.SOLID, TILE.LOOSE, TILE.CRATE];
+    /** @type {number[]} */
+    const WALLS = [TILE.SOLID, TILE.CRATE];
+    const probe = createSim(level, 'kevin');
+    /** @type {{li: number, end: number, side: number, c: number, period: number}[]} */
+    const out = [];
+    (level.lifts ?? []).forEach((/** @type {any} */ l, /** @type {number} */ li) => {
+      const w = l.w ?? 2;
+      for (const end of [l.y, l.top]) {
+        if (!Number.isInteger(end)) continue;
+        for (const side of [-1, 1]) {
+          const near = Math.floor(side > 0 ? l.x + w - 1e-6 : l.x);
+          if (FLOORS.includes(tileAt(probe, near, end - 1))) continue;
+          const first = side > 0 ? Math.ceil(l.x + w - 1e-6) : Math.floor(l.x) - 1;
+          const c = [first, first + side].find(
+            (k, i) =>
+              !WALLS.includes(tileAt(probe, first, end)) &&
+              (i === 0 || !FLOORS.includes(tileAt(probe, first, end - 1))) &&
+              FLOORS.includes(tileAt(probe, k, end - 1)) &&
+              !WALLS.includes(tileAt(probe, k, end)) &&
+              !WALLS.includes(tileAt(probe, k, end + 1)),
+          );
+          if (c !== undefined) out.push({ li, end, side, c, period: l.period ?? 5 });
+        }
+      }
+    });
+    return out;
+  }
+
+  it('never shows the red cross on a walk onto a lift that ends riding it (QA-10)', () => {
+    // GP-9 steps the hero onto a deck up to half a tile above the feet, from the side:
+    // the probe must follow the same rule, or the cross shows over the cables just
+    // before the hero rides on (49 of 1 318 walk-ons at aa4cc06).
+    const IDLE_IN = input();
+    const lies = [];
+    let rides = 0;
+    for (const level of LEVELS)
+      for (const d of docks(level))
+        for (const hero of /** @type {const} */ (['kevin', 'charline']))
+          for (let ph = 0; ph < d.period; ph += d.period / 40) {
+            const s = createSim(level, hero);
+            s.doorOpen = true;
+            s.assist = true;
+            while (s.time < 2 * d.period + ph - 1 / 120) step(s, IDLE_IN);
+            const deck = s.things.filter((t) => t.kind === 'lift')[d.li];
+            Object.assign(s.hero, {
+              x: d.side > 0 ? d.c + 0.02 : d.c + 1 - HERO.w - 0.02,
+              y: d.end,
+              vx: 0,
+              vy: 0,
+              state: 'ground',
+              invuln: 0,
+              fallFrom: d.end,
+            });
+            s.onLift = null;
+            const walk = input({ left: d.side > 0, right: d.side < 0 });
+            let red = false;
+            for (let i = 0; i < 150 && !s.deaths; i++) {
+              const p = landingProbe(s);
+              if (markShown(p) && p.cost === 'lethal') red = true;
+              const was = s.onLift;
+              step(s, i < 40 ? walk : IDLE_IN);
+              if (!was && s.onLift === deck) {
+                rides++;
+                if (red) lies.push(`${level.id} lift ${d.li} ${hero} ${ph.toFixed(2)} s`);
+                break;
+              }
+            }
+          }
+    expect(rides).toBeGreaterThan(500);
+    expect(lies, `${lies.length} of ${rides}`).toEqual([]);
+  });
+
+  /** A hero falling into the void, the view above (the cross held on its bottom edge). */
+  function overVoid() {
+    const open = sim(room(20, [...fill(' ', 8, 10, 0, 2)], { open: true }));
+    Object.assign(open.hero, { x: 8.7, y: 3, state: 'air', fallFrom: 3, vx: 0, vy: 0 });
+    Object.assign(camView, { on: true, x: 9, y: 6, hw: 8, hh: 4.5 });
+    return open;
+  }
+
+  it('holds the cross on the edge on a dark plate with a light rim, over a « further down » chevron (AV-23)', () => {
+    const s = overVoid();
+    /** @type {any[]} */
+    const items = [];
+    drawLanding(fakeView(), items, s, 0);
+    camView.on = false;
+    expect(landingShown.edge).toBe(true);
+    // The two plates (thin in z, wide and tall) behind the marks, the rim the larger one.
+    const plates = items
+      .filter((it) => Math.abs(it.model[10]) < 0.05 && Math.abs(it.model[0]) > 0.5)
+      .sort((a, b) => b.model[0] - a.model[0]);
+    expect(plates.length).toBe(2);
+    const [rim, plate] = plates;
+    expect(rim.model[14]).toBeLessThan(plate.model[14]);
+    const bars = items.filter((it) => !plates.includes(it));
+    for (const b of bars) expect(b.model[14]).toBeGreaterThan(plate.model[14]);
+    // The cross and the chevron under it: four bars, the chevron light and lower.
+    expect(bars.length).toBe(4);
+    const red = bars.filter((b) => b.tint[0] > 10 * b.tint[1]);
+    const light = bars.filter((b) => b.tint[1] > 1);
+    expect(red.length).toBe(2);
+    expect(light.length).toBe(2);
+    expect(Math.max(...light.map((b) => b.model[13]))).toBeLessThan(
+      Math.min(...red.map((b) => b.model[13])),
+    );
+    // Contrast ≥ 3:1: the cross on its plate, the rim against the plate (any background
+    // then meets one of them).
+    expect(contrast(red[0].tint, plate.tint)).toBeGreaterThanOrEqual(3);
+    expect(contrast(rim.tint, plate.tint)).toBeGreaterThanOrEqual(3);
+  });
+
+  it('rises above the help banner at the bottom of the screen (AV-24)', () => {
+    const s = overVoid();
+    drawLanding(fakeView(), [], s, 0);
+    const low = landingShown.y;
+    screenBands.bottom = 0.15;
+    drawLanding(fakeView(), [], s, 0);
+    screenBands.bottom = 0;
+    camView.on = false;
+    // Over the banner's top (a share of the view's height), the plate's half height spare.
+    expect(landingShown.y).toBeGreaterThanOrEqual(6 - 4.5 + 0.15 * 9 + 0.5);
+    expect(landingShown.y).toBeGreaterThan(low);
+  });
+
+  it('draws the prints raised and coloured, never like the white floor markings (IN-29)', () => {
+    const s = sim(room(30, [...fill(' ', 16, 18, 1, 2), ...fill('^', 16, 18, 1, 1)]));
+    Object.assign(s.hero, { x: 3, y: 3 });
+    for (let i = 0; i < 600 && s.hero.state !== 'dead'; i++) {
+      step(s, input({ right: true }));
+      trackTrail(s);
+    }
+    for (let i = 0; i < 120 && s.hero.state !== 'ground'; i++) {
+      step(s, IDLE);
+      trackTrail(s);
+    }
+    /** @type {any[]} */
+    const items = [];
+    drawTrail(fakeView(), items, s);
+    expect(items.length).toBeGreaterThan(5);
+    for (const it of items) {
+      // Raised: their edge shows on a floor seen almost edge-on.
+      expect(it.model[5]).toBeGreaterThanOrEqual(0.05);
+      // Coloured: far from white (blue well above red).
+      expect(it.tint[2]).toBeGreaterThan(2 * it.tint[0]);
+      // In front of the hero's plane.
+      expect(it.model[14]).toBeGreaterThan(0.2);
+    }
   });
 });
