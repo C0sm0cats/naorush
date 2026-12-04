@@ -233,7 +233,7 @@ function prepareStage(i) {
   const next = {
     i,
     hero: heroId,
-    view: new LevelView(renderer.gl, createSim(LEVELS[i], heroId), LEVELS[i]),
+    view: new LevelView(renderer.gl, createSim(LEVELS[i], heroId), LEVELS[i], true),
     done: false,
   };
   next.view.ready.then(() => (next.done = true));

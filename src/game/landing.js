@@ -190,17 +190,17 @@ export function landingProbe(s, dir, jump, out = LANDED) {
     if (vy <= 0)
       for (let k = 0; k < nl; k++) {
         const l = s.things[LIFTS[k]];
+        const lw = l.w ?? 2;
+        // Not under the hero: its height is not worked out (most lifts, most steps).
+        if (x + HERO.w <= l.x + 0.05 || x >= l.x + lw - 0.05) continue;
         const ly = liftAt(l, s.time, n - 1);
         // How far the deck rose in the last step (on the first, as the sim last moved it).
         const rise = Math.max(0, n === 1 ? (l.dy ?? 0) : ly - liftAt(l, s.time, n - 2));
-        const lw = l.w ?? 2;
         // QA-10: walked onto from the side (or in coyote time), a deck a little above
         // the feet is stepped onto, as in step().
         const sideways =
           (!air || coyote > 0) && (xb + HERO.w <= l.x + 0.05 || xb >= l.x + lw - 0.05);
         if (
-          x + HERO.w > l.x + 0.05 &&
-          x < l.x + lw - 0.05 &&
           y >= ly - rise - (sideways ? FLIGHT.deckStep : 0.02) &&
           ny <= ly &&
           !blocked(s, x, ly, HERO.w, HERO.h)

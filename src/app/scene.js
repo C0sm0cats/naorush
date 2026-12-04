@@ -200,6 +200,22 @@ function buildDiorama(level, heroId, skyline) {
 }
 
 /**
+ * Resolves at the next frame (RV-17), or after POSTER_WAIT ms where no frame comes (a
+ * hidden tab), so the build always ends.
+ * @returns {Promise<void>}
+ */
+export function nextFrame() {
+  return new Promise((done) => {
+    const t = setTimeout(done, POSTER_WAIT);
+    requestAnimationFrame(() => {
+      clearTimeout(t);
+      done();
+    });
+  });
+}
+const POSTER_WAIT = 100;
+
+/**
  * An image decoded off the main thread, so uploading it does not stall a frame.
  * @template {HTMLImageElement | null} T @param {T} img @returns {Promise<T>}
  */
@@ -345,10 +361,13 @@ export class LevelView {
    * @param {WebGL2RenderingContext} gl
    * @param {Sim} sim A fresh simulation of the level (for its layout).
    * @param {import('../data/levels/index.js').Level} level
+   * @param {boolean} [spread] Built behind a running screen (GP-7): the pictures go up
+   *   one a frame (RV-17).
    */
-  constructor(gl, sim, level) {
+  constructor(gl, sim, level, spread = false) {
     const start = performance.now();
     this.gl = gl;
+    this.spread = spread;
     this.levelId = level.id;
     this.theme = level.theme;
     this.decor = level.decor;
@@ -610,54 +629,77 @@ export class LevelView {
     this.sprites = [];
   }
 
+  /**
+   * The stage's pictures: exit sign, posters, whiteboards, desks and their plaques.
+   * RV-17: built behind the interlude (`spread`), they go up one a frame: drawn and
+   * uploaded together (texImage2D, 5 to 12 posters, the desks), they froze it for a
+   * third of a second in software rendering. On the loading screen, all at once.
+   */
   async loadArtwork() {
     const gl = this.gl;
+    let queue = Promise.resolve();
+    /** Runs `upload` after the ones queued before it, a frame apart when spread. @param {() => void} upload */
+    const later = (upload) =>
+      (queue = queue.then(this.spread ? nextFrame : undefined).then(() => {
+        if (!this.disposed) upload();
+      }));
     // A green emergency-exit sign above the way out.
     const exit = this.exitAt;
     if (exit)
-      this.sprites.push(
-        new Sprite(gl, exitSign(), [exit.x - 0.75, exit.y + 2.55, -0.85, 1.5, 0.56]),
+      later(() =>
+        this.sprites.push(
+          new Sprite(gl, exitSign(), [exit.x - 0.75, exit.y + 2.55, -0.85, 1.5, 0.56]),
+        ),
       );
     const jobs = this.decor.map(async (d) => {
       if (d.type === 'poster' && d.id) {
-        const art = /** @type {HTMLCanvasElement} */ (renderPoster(d.id));
-        const z = d.front ? 1.43 : -2.6;
-        this.sprites.push(new Sprite(gl, art, [d.x, d.y + 0.9, z, posterWidth(d.id), POSTER_H]));
+        const id = d.id;
+        await later(() => {
+          const art = /** @type {HTMLCanvasElement} */ (renderPoster(id));
+          const z = d.front ? 1.43 : -2.6;
+          this.sprites.push(new Sprite(gl, art, [d.x, d.y + 0.9, z, posterWidth(id), POSTER_H]));
+        });
       } else if (d.type === 'whiteboard' && d.id) {
         const art = await boardArt(d.id);
         const img = art instanceof HTMLImageElement ? await decoded(art) : art;
         if (img)
-          this.sprites.push(
-            new Sprite(gl, img, [d.x, d.y + 0.75, -2.6, WHITEBOARD_W, WHITEBOARD_W * 0.75]),
+          await later(() =>
+            this.sprites.push(
+              new Sprite(gl, img, [d.x, d.y + 0.75, -2.6, WHITEBOARD_W, WHITEBOARD_W * 0.75]),
+            ),
           );
       } else if (d.type === 'desk' && d.id) {
         const id = /** @type {keyof typeof DESKS} */ (d.id);
         const img = await decoded(await loadImage(DESKS[id].file));
-        if (img) {
-          const art = crop(img, DESKS[id].crop);
-          const w = 4.2;
-          this.sprites.push(
-            new Sprite(gl, art, [d.x, d.y, -1.75, w, (w * art.height) / art.width]),
-          );
-        }
+        if (img)
+          await later(() => {
+            const art = crop(img, DESKS[id].crop);
+            const w = 4.2;
+            this.sprites.push(
+              new Sprite(gl, art, [d.x, d.y, -1.75, w, (w * art.height) / art.width]),
+            );
+          });
         const src = PLAQUES[id];
         const plaque =
           typeof src === 'string'
             ? await decoded(await loadImage(src))
             : /** @type {HTMLCanvasElement} */ (renderPlaque(src));
         if (plaque)
-          this.sprites.push(
-            new Sprite(gl, plaque, [
-              d.x + 1.1,
-              d.y + 3.4,
-              -2.6,
-              2,
-              (2 * plaque.height) / plaque.width,
-            ]),
+          await later(() =>
+            this.sprites.push(
+              new Sprite(gl, plaque, [
+                d.x + 1.1,
+                d.y + 3.4,
+                -2.6,
+                2,
+                (2 * plaque.height) / plaque.width,
+              ]),
+            ),
           );
       }
     });
     await Promise.all(jobs);
+    await queue;
   }
 
   /** The whiteboard the hero stands in front of, if any. @param {Sim} sim */

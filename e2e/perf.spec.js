@@ -47,6 +47,47 @@ test('goes from the interlude to play without a loading screen longer than 0.2 s
   expect(errors).toEqual([]);
 });
 
+test('keeps the interlude smooth while the next stage builds (RV-17)', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'timing check, desktop only');
+  // A small window: SwiftShader draws it near a real frame rate, so a stall shows.
+  await page.setViewportSize({ width: 480, height: 270 });
+  await play(page, './');
+  // Every frame's gap, from the results card's « Étape suivante » to the next screen.
+  await page.evaluate(() => {
+    const w = /** @type {any} */ (window);
+    w.rv = { gaps: [], last: 0, start: 0, end: 0 };
+    new MutationObserver(() => {
+      const s = document.body.dataset.screen;
+      if (s === 'interlude' && !w.rv.start) w.rv.start = performance.now();
+      else if (s !== 'interlude' && w.rv.start && !w.rv.end) w.rv.end = performance.now();
+    }).observe(document.body, { attributes: true, attributeFilter: ['data-screen'] });
+    const tick = (/** @type {number} */ t) => {
+      if (w.rv.last) w.rv.gaps.push([w.rv.last, t - w.rv.last]);
+      w.rv.last = t;
+      if (!w.rv.end) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    /** @type {HTMLButtonElement} */ (document.getElementById('next')).click();
+  });
+  await expect(page.locator('body')).toHaveAttribute('data-screen', /^(talk|play)$/, {
+    timeout: 120000,
+  });
+  const rv = /** @type {{gaps: Array<[number, number]>, start: number, end: number}} */ (
+    await page.evaluate('window.rv')
+  );
+  const inside = rv.gaps.filter(([t]) => t >= rv.start && t <= rv.end);
+  const gaps = inside.map(([, g]) => g).sort((a, b) => a - b);
+  const median = gaps[gaps.length >> 1];
+  // GP-7 builds the next stage in the first second: its longest frame there.
+  const build = Math.max(...inside.filter(([t]) => t - rv.start < 1500).map(([, g]) => g));
+  console.info(
+    `RV-17 interlude ${(rv.end - rv.start).toFixed(0)} ms, ${gaps.length} frames, median ${median.toFixed(0)} ms, longest while building ${build.toFixed(0)} ms (${(build / median).toFixed(2)} frames)`,
+  );
+  // Tour 14, SwiftShader 480×270: 383–450 ms (3.4–4.8 frames) with the pictures all
+  // drawn and uploaded at once, 167–283 ms (1.7–2.8 frames) one a frame.
+  expect(build).toBeLessThan(3.3 * median);
+});
+
 test('draws a jump within 3 frames of the key', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'timing check, desktop only');
   // A small window: SwiftShader draws it near a real frame rate; the key → image path

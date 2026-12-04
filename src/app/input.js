@@ -88,6 +88,9 @@ export function readPadPrefs(saved) {
   return out;
 }
 
+/** Whether button `i` of a pad is down (a missing button is up). @param {Gamepad} pad @param {number} i */
+const padPressed = (pad, i) => Boolean(pad.buttons[i]?.pressed);
+
 /** Bits of {@link stickDirections}. */
 export const STICK = /** @type {const} */ ({ left: 1, right: 2, up: 4, down: 8 });
 
@@ -320,6 +323,8 @@ export class Input {
     this.padDown = [];
     /** Gamepad buttons held last frame. @type {Set<string>} */
     this.padHeld = new Set();
+    /** pollGamepad's scratch set, swapped with padHeld each frame. @type {Set<string>} */
+    this.padNow = new Set();
     /** Gamepad buttons to ignore until released. @type {Set<string>} */
     this.padBlocked = new Set();
     /** What the player last used. @type {Device} */
@@ -513,17 +518,19 @@ export class Input {
 
   /**
    * Standard-mapping gamepads: stick (dead zone from the options) or d-pad, A jump, X or Y
-   * fire (both movable, AY-1), B back, Start pause.
+   * fire (both movable, AY-1), B back, Start pause. Called every frame: allocates
+   * nothing (the first connected pad by index, two sets swapped in turn).
    */
   pollGamepad() {
-    const pad = [...(navigator.getGamepads?.() ?? [])].find(Boolean);
+    const pads = navigator.getGamepads?.();
+    let pad = /** @type {Gamepad | null} */ (null);
+    if (pads) for (let i = 0; i < pads.length && !pad; i++) pad = pads[i];
     if (!pad) return;
-    const b = (/** @type {number} */ i) => Boolean(pad.buttons[i]?.pressed);
     // Options: the next button pressed takes the action (B cancels).
     if (this.padCapture) {
       let hit = -1;
       for (let i = 0; i < pad.buttons.length; i++) {
-        const down = b(i);
+        const down = padPressed(pad, i);
         if (down && !this.padDown[i] && hit < 0) hit = i;
         this.padDown[i] = down;
       }
@@ -537,23 +544,25 @@ export class Input {
       }
       return;
     }
-    for (let i = 0; i < pad.buttons.length; i++) this.padDown[i] = b(i);
+    for (let i = 0; i < pad.buttons.length; i++) this.padDown[i] = padPressed(pad, i);
     const stick = stickDirections(
       pad.axes[0] ?? 0,
       pad.axes[1] ?? 0,
       DEAD_ZONES[this.padPrefs.dead],
     );
     const { jump, fire } = this.padPrefs;
-    const now = new Set();
-    if (stick & STICK.left || b(14)) now.add('left');
-    if (stick & STICK.right || b(15)) now.add('right');
-    if (stick & STICK.up || b(12)) now.add('up');
-    if (stick & STICK.down || b(13)) now.add('down');
-    if (jump >= 0 ? b(jump) : b(0)) now.add('jump');
-    if (fire >= 0 ? b(fire) : b(2) || b(3)) now.add('fire');
-    if (b(1)) now.add('back');
-    if (b(9)) now.add('pause');
-    if (b(0)) now.add('confirm');
+    const now = this.padNow;
+    now.clear();
+    if (stick & STICK.left || padPressed(pad, 14)) now.add('left');
+    if (stick & STICK.right || padPressed(pad, 15)) now.add('right');
+    if (stick & STICK.up || padPressed(pad, 12)) now.add('up');
+    if (stick & STICK.down || padPressed(pad, 13)) now.add('down');
+    if (jump >= 0 ? padPressed(pad, jump) : padPressed(pad, 0)) now.add('jump');
+    if (fire >= 0 ? padPressed(pad, fire) : padPressed(pad, 2) || padPressed(pad, 3))
+      now.add('fire');
+    if (padPressed(pad, 1)) now.add('back');
+    if (padPressed(pad, 9)) now.add('pause');
+    if (padPressed(pad, 0)) now.add('confirm');
     // Buttons still held across a screen change are ignored until released.
     for (const k of this.padBlocked) if (!now.has(k)) this.padBlocked.delete(k);
     for (const k of this.padBlocked) now.delete(k);
@@ -566,6 +575,7 @@ export class Input {
       }
     for (const k of this.padHeld) if (!now.has(k)) this.held.delete(k);
     for (const k of now) this.held.add(k);
+    this.padNow = this.padHeld;
     this.padHeld = now;
   }
 

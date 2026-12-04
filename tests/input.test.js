@@ -422,4 +422,47 @@ describe('gamepad dead zone and buttons (AY-1)', () => {
       input.endFrame();
     }
   });
+
+  it('polls the pad every frame without allocating (no Set, no array copy)', () => {
+    const input = make();
+    buttons[0].pressed = true;
+    pad.axes = [1, 0];
+    // Every Set built and every copy of the pad list while polling is counted.
+    const RealSet = globalThis.Set;
+    let sets = 0,
+      copies = 0;
+    const list = [null, pad];
+    Object.defineProperty(list, Symbol.iterator, {
+      value() {
+        copies++;
+        return Array.prototype[Symbol.iterator].call(this);
+      },
+    });
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { getGamepads: () => list },
+      configurable: true,
+    });
+    globalThis.Set = class extends RealSet {
+      /** @param {any[]} a */
+      constructor(...a) {
+        super(...a);
+        sets++;
+      }
+    };
+    try {
+      for (let i = 0; i < 60; i++) {
+        buttons[0].pressed = i % 2 === 0;
+        input.pollGamepad();
+        input.endFrame();
+      }
+    } finally {
+      globalThis.Set = RealSet;
+    }
+    expect({ sets, copies }).toEqual({ sets: 0, copies: 0 });
+    // Still read right: the stick runs, A pressed again jumps.
+    expect(input.state().right).toBe(true);
+    buttons[0].pressed = true;
+    input.pollGamepad();
+    expect(input.state().jump).toBe(true);
+  });
 });
