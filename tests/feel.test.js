@@ -1,7 +1,9 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { LEVELS } from '../src/data/levels/index.js';
 import { DT, HERO_STATS, createSim, setHardcore, step } from '../src/game/sim.js';
-import { HERO, solid } from '../src/game/world.js';
+import { LANDING, landingProbe } from '../src/game/landing.js';
+import { MOVES } from '../src/game/solver.js';
+import { HERO, LETHAL, solid } from '../src/game/world.js';
 import { IDLE, fill, has, input, room, run, runUntil, sim } from './mechanics-kit.js';
 
 /**
@@ -301,7 +303,123 @@ describe('deaths', () => {
     expect(kevin).toBeGreaterThan(peakHeight('kevin'));
     expect(kevin).toBeGreaterThan(peakHeight('charline'));
   });
-  it.todo('« lisible » for the safe fall height: a reading by a person, not a number');
+
+  // GP-10, IN-28: « lisible » made a number. The landing mark (landingProbe) tells what
+  // the landing will cost (safe, a heart, back to the badge) as the drop begins, and on
+  // a walk off a rim, while still on the floor. Measured over the solver's own moves
+  // played off every rim of every stage, both heroes, against what the simulation does.
+  /**
+   * Plays `frames` (then `tail`) and reads the probe at the start of the last descent
+   * (no jump left to change it) and on the last step on the floor.
+   * @param {Sim} s @param {import('../src/game/sim.js').Input[]} frames
+   * @param {import('../src/game/sim.js').Input} tail
+   */
+  function drop(s, frames, tail) {
+    /** @type {string | null} */
+    let told = null;
+    /** @type {string | null} */
+    let rim = null;
+    /** @type {string | null} */
+    let floor = null;
+    let started = false,
+      rising = false,
+      top = 0;
+    for (let i = 0; i < 260; i++) {
+      const inp = frames[i] ?? tail;
+      const dir = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+      if (s.hero.state === 'ground') floor = landingProbe(s, dir, inp.jump).cost;
+      step(s, inp);
+      const h = s.hero;
+      // A death comes with its 'zap': look for the outcome first.
+      for (const e of s.events) {
+        if (e.type === 'death') return end(LETHAL.has(e.cause ?? '') ? 'lethal' : null);
+        if (e.type === 'hardland') return end('heart');
+      }
+      if (s.events.some((e) => e.type === 'hurt' || e.type === 'zap')) return null;
+      if (h.state === 'air') {
+        if (!started) rim = floor;
+        started = true;
+        if (h.vy > 0) rising = true;
+        else if (rising || told === null) {
+          rising = false;
+          told = landingProbe(s, dir, inp.jump).cost;
+          top = h.y;
+        }
+      } else if (started && (h.state === 'ground' || h.state === 'hang'))
+        return top - h.y > LANDING.show ? end('safe') : null;
+    }
+    return null;
+    /** @param {string | null} real */
+    function end(real) {
+      return real && told ? { real, told, rim } : null;
+    }
+  }
+
+  it('tells before the drop whether it costs a heart, on ≥ 95 % of the solver’s drops', () => {
+    const byName = Object.fromEntries(MOVES.map((m) => [m.name, m.frames]));
+    /** @type {Record<string, {n: number, ok: number}>} */
+    const tally = {};
+    let n = 0,
+      ok = 0,
+      walks = 0,
+      before = 0;
+    for (const level of LEVELS)
+      for (const hero of HEROES) {
+        const base = createSim(level, hero);
+        base.assist = true;
+        for (let r = 1; r < base.h - 2; r++)
+          for (let c = 1; c < base.w - 1; c++) {
+            if (!solid(base, c, r - 1) || solid(base, c, r) || solid(base, c, r + 1)) continue;
+            for (const dir of [1, -1]) {
+              const next = c + dir;
+              if (solid(base, next, r - 1) || solid(base, next, r) || solid(base, next, r + 1))
+                continue;
+              const side = dir > 0 ? 'R' : 'L';
+              for (const move of ['walk', 'hop', 'jump', 'double']) {
+                if (move === 'double' && side === 'L') continue;
+                const s = structuredClone(base);
+                Object.assign(s.hero, {
+                  x: c + 0.5 - HERO.w / 2 - dir * 0.3,
+                  y: r,
+                  vx: 0,
+                  vy: 0,
+                  state: 'ground',
+                  fallFrom: r,
+                  facing: dir,
+                });
+                const d = drop(
+                  s,
+                  byName[move + side],
+                  input(dir > 0 ? { right: true } : { left: true }),
+                );
+                if (!d) continue;
+                n++;
+                const t = (tally[d.real] ??= { n: 0, ok: 0 });
+                t.n++;
+                if (d.told === d.real) {
+                  ok++;
+                  t.ok++;
+                }
+                if (move === 'walk') {
+                  walks++;
+                  if (d.rim === d.real) before++;
+                }
+              }
+            }
+          }
+      }
+    note('Chute : marque juste', 'kevin', `${((ok / n) * 100).toFixed(1)} % de ${n} (K + C)`);
+    note('Chute : marque juste', 'charline', `au bord ${((before / walks) * 100).toFixed(1)} %`);
+    expect(n).toBeGreaterThan(1000);
+    expect(ok / n).toBeGreaterThanOrEqual(0.95);
+    // Each cost, not only the many safe landings: the costly ones read too.
+    for (const cost of ['safe', 'heart', 'lethal']) {
+      expect(tally[cost]?.n, `${cost} ${JSON.stringify(tally)}`).toBeGreaterThan(20);
+      expect(tally[cost].ok / tally[cost].n, cost).toBeGreaterThanOrEqual(0.95);
+    }
+    // Walking off a rim, the mark is there on the last step on the floor.
+    expect(before / walks).toBeGreaterThanOrEqual(0.95);
+  }, 120000);
 });
 
 /** Peak of a held standing jump. @param {HeroId} hero */

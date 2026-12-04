@@ -3,6 +3,7 @@ import { FRESH, poseCharacter, poseOptions } from '../gfx/characters.js';
 import { WARN, consultLength, teleportTarget } from '../game/boss.js';
 import { HERO, TILE, tileAt } from '../game/sim.js';
 import { SPRING_STOP, pileColumn } from '../game/enemies.js';
+import { landingProbe, markShown } from '../game/landing.js';
 import { PERIOD, WET, phaseOf, sinceSpray, warnMark, wetSpan } from '../game/traps.js';
 import { PIT } from '../gfx/things.js';
 import { multiply, rotationX, rotationY, rotationZ, scaling, translation } from '../gfx/mat4.js';
@@ -1772,6 +1773,13 @@ export const PIT_GLOW = Object.freeze({
   strong: 1.35,
   /** Pits further than this from the hero (tiles) get no light. */
   far: 14,
+  /**
+   * AV-17: on an open stage (the roof) no wall stands behind a pit for the light to
+   * reach, and the faces in view (pillars, tray, shaft) all look at the camera: the light
+   * comes out in front of the building's face (z 1.4) instead, brighter under the sky.
+   */
+  openZ: 2.4,
+  outdoor: 3.2,
 });
 const GLOW_SLOTS = 2;
 const GLOW_RED = [1.6, 0.1, 0.03];
@@ -1972,7 +1980,7 @@ export function drawPits(view, items, sim, t) {
     // running down out of sight instead of floating.
     if (sim.open && tileAt(sim, c0, r - 1) === TILE.EMPTY) shaft(view, sim, c0, c1, r);
   }
-  placeGlow(view, t, flashes, strong);
+  placeGlow(view, t, flashes, strong, Boolean(sim.open));
 }
 
 /**
@@ -1997,9 +2005,9 @@ function pickGlow(d, x, bed, sparking, lip) {
  * Moves the pit lights onto the picked pits (or out of reach) and adds them once to
  * the stage's lights.
  * @param {import('./scene.js').LevelView} view @param {number} t @param {boolean} flashes
- * @param {boolean} strong
+ * @param {boolean} strong @param {boolean} open An open stage (AV-17).
  */
-function placeGlow(view, t, flashes, strong) {
+function placeGlow(view, t, flashes, strong, open) {
   const lights = /** @type {{lights?: unknown[]}} */ (/** @type {unknown} */ (view)).lights;
   const theme = /** @type {{theme?: string}} */ (/** @type {unknown} */ (view)).theme;
   const office = !theme || theme === 'office';
@@ -2019,12 +2027,12 @@ function placeGlow(view, t, flashes, strong) {
     const k =
       pitGlowAt(x, t, flashes, flashes && GLOW_PICK[j * 5 + 3] > 0) *
       (strong ? PIT_GLOW.strong : 1) *
-      (office ? PIT_GLOW.office : 1);
+      (open ? PIT_GLOW.outdoor : office ? PIT_GLOW.office : 1);
     // AV-16: under the floor line, reaching PIT_GLOW.above tiles over the lip at most.
     const y = Math.max(GLOW_PICK[j * 5 + 2] + PIT_GLOW.lift, lip - PIT_GLOW.sink);
     L.pos[0] = x;
     L.pos[1] = y;
-    L.pos[2] = PIT_GLOW.z;
+    L.pos[2] = open ? PIT_GLOW.openZ : PIT_GLOW.z;
     L.radius = lip + PIT_GLOW.above - y;
     L.color[0] = GLOW_RED[0] * k;
     L.color[1] = GLOW_RED[1] * k;
@@ -2032,4 +2040,274 @@ function placeGlow(view, t, flashes, strong) {
   }
   if (any && lights && lights.indexOf(pitLights[0]) < 0)
     for (let j = 0; j < GLOW_SLOTS; j++) lights.push(pitLights[j]);
+}
+
+// ---- Point de chute (IN-28, GP-10) -----------------------------------------------------
+// During a jump or a fall, and walking off a rim, a mark where the hero will land says
+// what it costs, in the game's warning colours and in shape too (colour-blind safe):
+// a white chevron (safe), a double amber chevron (a heart), a red cross (back to the
+// badge). A flat patch on the floor, and the chevron facing the screen (a flat mark on a
+// floor above the camera's eye would not show). Off the bottom of the frame (the void,
+// an upright phone), the chevron waits on the bottom edge, over the spot.
+
+export const LANDING_MARK = Object.freeze({
+  /** The chevron: depth (in front of the hero's plane), height of its tip over the floor, arm length. */
+  z: 0.45,
+  tip: 0.16,
+  arm: 0.46,
+  thick: 0.1,
+  /** Gap between the two chevrons of a costly landing. */
+  gap: 0.26,
+  /** On the floor: a flat patch this wide and deep. */
+  patch: 0.8,
+  /** Distance kept from the bottom and side edges of the view (tiles). */
+  edge: 0.7,
+  /** Upright view: the bottom edge kept clear of the touch buttons (share of the half-height). */
+  upright: 0.26,
+  /** Gentle bob of the chevron (tiles, rad/s), « Flashs » on only. */
+  bob: 0.05,
+  pulse: 6,
+  /** « Contraste élevé »: bigger, on a dark plate. */
+  strong: 1.35,
+});
+const MARK_PLATE = [0.03, 0.03, 0.045];
+/** The warning colours, saturated (a brighter red turns salmon through the tone curve). */
+const MARK_SAFE = [1.8, 1.8, 1.75];
+const MARK_HEART = [1.6, 0.55, 0.02];
+const MARK_DEATH = [1.25, 0.025, 0.02];
+/** What the mark showed this frame (read by the tests and the render coverage). */
+export const landingShown = { on: false, cost: '', x: 0, y: 0, edge: false };
+
+/**
+ * A chevron pointing down with its tip at (x, y): two bars.
+ * @param {import('./scene.js').LevelView} view @param {number} x @param {number} y
+ * @param {number} z @param {number} k Size. @param {number[]} tint
+ */
+function chevron(view, x, y, z, k, tint) {
+  const a = LANDING_MARK.arm * k,
+    d = (a / 2) * Math.SQRT1_2;
+  bar(view, x - d, y + d, z, a, LANDING_MARK.thick * k, -Math.PI / 4, tint);
+  bar(view, x + d, y + d, z, a, LANDING_MARK.thick * k, Math.PI / 4, tint);
+}
+
+/**
+ * The landing mark of the hero's jump or fall (nothing on the floor, hanging, or for a
+ * short hop). Three to five items.
+ * @param {import('./scene.js').LevelView} view @param {DrawItem[]} items @param {Sim} sim
+ * @param {number} t
+ */
+export function drawLanding(view, items, sim, t) {
+  out = items;
+  pool = view.pool ?? FRESH;
+  landingShown.on = false;
+  const p = landingProbe(sim);
+  if (!markShown(p)) return;
+  const prefs = /** @type {{flash?: boolean, contrast?: boolean}} */ (
+    /** @type {unknown} */ (view)
+  );
+  const flashes = drawPrefs.flash && prefs.flash !== false;
+  const strong = drawPrefs.contrast || Boolean(prefs.contrast);
+  const tint = p.cost === 'lethal' ? MARK_DEATH : p.cost === 'heart' ? MARK_HEART : MARK_SAFE;
+  const k = strong ? LANDING_MARK.strong : 1;
+  let x = p.x,
+    y = p.kind === 'cables' ? p.y - 1 + PIT.bed : p.y;
+  let edge = false;
+  if (camView.on) {
+    // On an upright phone the touch buttons cover the bottom of the view: kept above them.
+    const lift = camView.hw < camView.hh ? camView.hh * LANDING_MARK.upright : 0;
+    const bottom = camView.y - camView.hh + Math.max(LANDING_MARK.edge, lift);
+    if (y < bottom) {
+      y = bottom;
+      edge = true;
+    }
+    const side = camView.hw - LANDING_MARK.edge;
+    x = Math.min(Math.max(x, camView.x - side), camView.x + side);
+  } else if (p.kind === 'void') {
+    y = Math.max(y, sim.hero.y - 6);
+    edge = true;
+  }
+  const z = LANDING_MARK.z;
+  // The patch on the floor (not on the edge of the frame, nor over the void).
+  if (!edge) lit(view.cube, x, y + 0.012, 0, tint, scaling(LANDING_MARK.patch * k, 0.02, 0.6, E1));
+  const tip =
+    y + LANDING_MARK.tip + (flashes ? LANDING_MARK.bob * Math.sin(t * LANDING_MARK.pulse) : 0);
+  if (strong)
+    lit(view.cube, x, tip + 0.2 * k, z - 0.04, MARK_PLATE, scaling(0.62 * k, 0.5 * k, 0.03, E1));
+  if (p.cost === 'lethal') {
+    // A cross: no way back from there.
+    const a = LANDING_MARK.arm * 1.25 * k;
+    bar(view, x, tip + 0.2 * k, z, a, LANDING_MARK.thick * k, Math.PI / 4, tint);
+    bar(view, x, tip + 0.2 * k, z, a, LANDING_MARK.thick * k, -Math.PI / 4, tint);
+  } else {
+    chevron(view, x, tip, z, k, tint);
+    if (p.cost === 'heart') chevron(view, x, tip + LANDING_MARK.gap * k, z, k, tint);
+  }
+  landingShown.on = true;
+  landingShown.cost = p.cost;
+  landingShown.x = x;
+  landingShown.y = y;
+  landingShown.edge = edge;
+}
+
+// ---- Empreintes du dernier essai (IN-29) -----------------------------------------------
+// After a death, the last steps of the failed try stay on the floor, up to where it went
+// wrong (where the post-it lands): the player sees where they jumped too early or too
+// short. Only the last try; each print goes as the hero walks past it, all of them after
+// TRAIL.life seconds (shrinking over the last TRAIL.fade, with « Flashs » on; without it,
+// they stay still and go at once). Fixed rings, no allocation.
+
+export const TRAIL = Object.freeze({
+  /** Prints kept (the last ones before the death). */
+  max: 16,
+  /** A print every this many tiles on the floor, and one at each take-off. */
+  every: 1.1,
+  /** Seconds the prints stay after the return to the badge, the last of them shrinking. */
+  life: 8,
+  fade: 1.5,
+  /** A print the hero walks this close to (tiles across, same floor) is gone. */
+  pass: 0.45,
+  /** Only prints this near the hero are drawn (tiles). */
+  near: 12,
+});
+/** Sole of each hero (tiles: length, depth), white sneakers and flat ballerinas. */
+const SOLES = { kevin: [0.3, 0.12], charline: [0.24, 0.085] };
+const PRINT_TINT = [0.92, 0.94, 1.02];
+
+/**
+ * The trail: `live` records the current try as (x, y, facing) triples in a ring;
+ * `shown` holds the failed try once the hero is back at the badge.
+ */
+export const trail = {
+  live: new Float32Array(TRAIL.max * 3),
+  /** Prints recorded (the ring keeps the last TRAIL.max). */
+  count: 0,
+  shown: new Float32Array(TRAIL.max * 3),
+  shownN: 0,
+  /** 1 once the hero walked past that print. */
+  gone: new Uint8Array(TRAIL.max),
+  /** Simulation time the failed try was laid out (-1: none, or waiting for the badge). */
+  since: -1,
+  /** A death waiting for the return to the badge. */
+  pending: false,
+  lastX: 0,
+  lastY: 0,
+  hasLast: false,
+  /** @type {Sim | null} */
+  sim: null,
+};
+
+/** Forgets everything (a new run of the stage). */
+function clearTrail() {
+  trail.count = 0;
+  trail.shownN = 0;
+  trail.since = -1;
+  trail.pending = false;
+  trail.hasLast = false;
+}
+
+/** @param {number} x @param {number} y @param {number} facing */
+function print(x, y, facing) {
+  const i = (trail.count % TRAIL.max) * 3;
+  trail.live[i] = x;
+  trail.live[i + 1] = y;
+  trail.live[i + 2] = facing;
+  trail.count++;
+  trail.lastX = x;
+  trail.lastY = y;
+  trail.hasLast = true;
+}
+
+/**
+ * IN-29 hook, once per simulation step (main.js, right after `step()` and its events):
+ * records a print every TRAIL.every tiles on the floor and at each take-off; on a death,
+ * keeps the try; on the return to the badge, lays it out. A new run starts over.
+ * @param {Sim} sim
+ */
+export function trackTrail(sim) {
+  if (sim !== trail.sim) {
+    trail.sim = sim;
+    clearTrail();
+  }
+  const h = sim.hero;
+  const x = h.x + HERO.w / 2;
+  for (let e = 0; e < sim.events.length; e++) {
+    const ev = sim.events[e];
+    if (ev.type === 'death') {
+      // The try so far, oldest first, ends where it went wrong.
+      const n = Math.min(trail.count, TRAIL.max);
+      for (let j = 0; j < n; j++) {
+        const from = ((trail.count - n + j) % TRAIL.max) * 3;
+        trail.shown[j * 3] = trail.live[from];
+        trail.shown[j * 3 + 1] = trail.live[from + 1];
+        trail.shown[j * 3 + 2] = trail.live[from + 2];
+        trail.gone[j] = 0;
+      }
+      trail.shownN = n;
+      trail.since = -1;
+      trail.pending = true;
+      trail.count = 0;
+      trail.hasLast = false;
+    } else if (ev.type === 'respawn') {
+      if (trail.pending) trail.since = sim.time;
+      trail.pending = false;
+      trail.count = 0;
+      trail.hasLast = false;
+    } else if (ev.type === 'jump' && h.state !== 'dead' && !trail.pending && !sim.onLift)
+      print(x, ev.y, h.facing);
+  }
+  if (h.state !== 'ground' || trail.pending) return;
+  // The failed try on show: the prints the hero walks past go.
+  if (trail.since >= 0)
+    for (let j = 0; j < trail.shownN; j++)
+      if (
+        Math.abs(trail.shown[j * 3] - x) < TRAIL.pass &&
+        Math.abs(trail.shown[j * 3 + 1] - h.y) < 0.5
+      )
+        trail.gone[j] = 1;
+  // Not on a lift: the deck moves on, a print there would float.
+  if (sim.onLift) return;
+  if (
+    !trail.hasLast ||
+    Math.abs(x - trail.lastX) >= TRAIL.every ||
+    Math.abs(h.y - trail.lastY) > 0.5
+  )
+    print(x, h.y, h.facing);
+}
+
+/**
+ * The prints of the failed try, from the badge's return until they fade (none otherwise).
+ * One item a print.
+ * @param {import('./scene.js').LevelView} view @param {DrawItem[]} items @param {Sim} sim
+ */
+export function drawTrail(view, items, sim) {
+  if (trail.since < 0 || trail.sim !== sim) return;
+  const age = sim.time - trail.since;
+  if (age > TRAIL.life) {
+    trail.since = -1;
+    return;
+  }
+  out = items;
+  pool = view.pool ?? FRESH;
+  const prefs = /** @type {{flash?: boolean}} */ (/** @type {unknown} */ (view));
+  const flashes = drawPrefs.flash && prefs.flash !== false;
+  const h = sim.hero;
+  const hx = h.x + HERO.w / 2;
+  const sole = SOLES[sim.heroId === 'charline' ? 'charline' : 'kevin'];
+  const k = flashes ? Math.min(1, (TRAIL.life - age) / TRAIL.fade) : 1;
+  for (let j = 0; j < trail.shownN; j++) {
+    if (trail.gone[j]) continue;
+    const x = trail.shown[j * 3],
+      y = trail.shown[j * 3 + 1],
+      f = trail.shown[j * 3 + 2];
+    if (Math.abs(x - hx) > TRAIL.near) continue;
+    // Left and right feet in turn, a little apart in depth.
+    lit(
+      view.cube,
+      x + f * 0.05,
+      y + 0.015,
+      j % 2 ? 0.14 : -0.06,
+      PRINT_TINT,
+      scaling(sole[0] * k, 0.03, sole[1] * k, E1),
+    );
+  }
 }

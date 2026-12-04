@@ -1406,4 +1406,41 @@ describe('pit glow and shafts (AV-16, AV-17)', () => {
     // The rooftop's Toiture technique pit (x 48–50) at least.
     expect(n).toBeGreaterThan(0);
   });
+
+  it('glows red on the roof too: lit from in front, where the faces in view look (AV-17)', () => {
+    // On an open stage nothing stands behind a pit: a light behind the building's face
+    // (z 1.4) lit only faces the camera never sees (the tour 13 capture: no red at all).
+    const roof = LEVELS.find((l) => l.open);
+    if (!roof) throw new Error('no open stage');
+    const s = createSim(roof, 'kevin');
+    const r = pitRuns(s);
+    let n = 0;
+    for (let i = 0; i < r.length; i += 5) {
+      const [c0, c1, row] = [r[i], r[i + 1], r[i + 2]];
+      const wall = Math.max(r[i + 3], r[i + 4]);
+      const lip = wall > 0 ? row + PIT.bed + wall : row + 1;
+      Object.assign(s.hero, { x: c0 - 1, y: lip });
+      Object.assign(view, { theme: roof.theme, flash: false, contrast: false });
+      drawPits(view, [], s, 1);
+      const l = pitLights.find((L) => L.radius > 0 && L.pos[0] >= c0 && L.pos[0] <= c1);
+      expect(l, `rooftop pit ${c0}`).toBeDefined();
+      if (!l) continue;
+      n++;
+      const at = `rooftop pit ${c0}`;
+      // In front of the building's face, so the faces that look at the camera catch it.
+      expect(l.pos[2], at).toBeGreaterThan(1.4);
+      // The face of the wall beside the pit, a tile under its lip, is inside the light (a
+      // third of its reach to spare, even beside a pit flush with the floor).
+      const d = Math.hypot(c0 - 0.3 - l.pos[0], lip - 1 - l.pos[1], 1.4 - l.pos[2]);
+      expect(d / l.radius, at).toBeLessThan(0.7);
+      // Brighter than indoors, under the sky.
+      expect(l.color[0], at).toBeGreaterThan(GLOW_INDOOR);
+      // AV-16 still: no higher than PIT_GLOW.above over the lip.
+      expect(l.pos[1] + l.radius, at).toBeLessThanOrEqual(lip + PIT_GLOW.above + 1e-9);
+    }
+    expect(n).toBeGreaterThan(0);
+  });
 });
+
+/** The red of a pit light indoors at full pulse (data centre), for comparison. */
+const GLOW_INDOOR = 1.6;

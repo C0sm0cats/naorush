@@ -34,7 +34,7 @@ import {
 import { findSpot, heroRegion, title } from './app/title.js';
 import { Trophies } from './app/trophies.js';
 import { LevelView, boardUrl } from './app/scene.js';
-import { drawPrefs, edgeCue, watchCamera } from './app/draw-things.js';
+import { drawPrefs, edgeCue, trackTrail, watchCamera } from './app/draw-things.js';
 import { CREDITS, EPILOGUE, PROLOGUE } from './data/barks.js';
 import { CAST } from './data/cast.js';
 import { CAMPAIGN, LEVELS, ROOM_W } from './data/levels/index.js';
@@ -1213,6 +1213,7 @@ function frame(now) {
         step(sim, input.state());
         if (sim.doorOpen) view.doorT += DT;
         for (const e of sim.events) onEvent(e);
+        trackTrail(sim);
         acc -= DT;
       }
       // PRIMO countdown: a clock ticks through the last second of the consult window.

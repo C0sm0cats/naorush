@@ -23,7 +23,7 @@ import { HERO, TILE } from '../game/sim.js';
 import { assetUrl, crop, loadImage } from './assets.js';
 import { buildStage } from './build-worker.js';
 import { POST_IT, POST_IT_MAX, PostIts, noteX } from './dialogue.js';
-import { drawPits, drawThing } from './draw-things.js';
+import { drawLanding, drawPits, drawThing, drawTrail } from './draw-things.js';
 import { bossPose, dancePose, heroLayers, heroPose, idlePose } from './poses.js';
 import { title } from './title.js';
 
@@ -757,6 +757,9 @@ export class LevelView {
     }
     // JN-1: the live cables of the pits, sparking.
     drawPits(this, items, sim, t);
+    // IN-28: where the jump or fall lands, and what it costs; IN-29: the failed try's steps.
+    drawLanding(this, items, sim, t);
+    drawTrail(this, items, sim);
     for (const p of particles) {
       const k = p.size * Math.min(1, (p.life / p.max) * 2);
       const it = pool.take(this.cube, undefined, p.color, true);
