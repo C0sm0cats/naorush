@@ -390,4 +390,36 @@ describe('gamepad dead zone and buttons (AY-1)', () => {
     input.resetPad();
     expect(input.padPrefs).toEqual({ dead: 'mid', jump: -1, fire: -1 });
   });
+
+  it('Start or the d-pad answering « press a button » never pauses nor moves (QA-13)', () => {
+    const input = make();
+    for (const [button, action] of /** @type {const} */ ([
+      [9, 'pause'],
+      [13, 'down'],
+      [0, 'confirm'],
+    ])) {
+      /** @type {number[]} */
+      const got = [];
+      input.padCapture = (b) => got.push(b);
+      buttons[button].pressed = true;
+      input.pollGamepad();
+      expect(got).toEqual([button]);
+      input.endFrame();
+      // Still held on the next frames: the options must not close, nor the focus move.
+      for (let i = 0; i < 3; i++) {
+        input.pollGamepad();
+        expect(input.pressed(action), `${action} ${i}`).toBe(false);
+        input.endFrame();
+      }
+      // Released then pressed again: it works as usual.
+      buttons[button].pressed = false;
+      input.pollGamepad();
+      buttons[button].pressed = true;
+      input.pollGamepad();
+      expect(input.pressed(action)).toBe(true);
+      buttons[button].pressed = false;
+      input.pollGamepad();
+      input.endFrame();
+    }
+  });
 });

@@ -29,6 +29,8 @@ const KEYMAP = /** @type {Record<string, string>} */ ({
 
 /** Held through a screen change: running on is harmless, a jump or a CR fired by surprise is not. */
 const KEEP_HELD = new Set(['left', 'right', 'down']);
+/** Every action a gamepad gives (pollGamepad). */
+const PAD_EVERY = ['left', 'right', 'up', 'down', 'jump', 'fire', 'back', 'pause', 'confirm'];
 
 /** Actions a player can rebind, with the default key shown in the options. */
 export const ACTIONS = /** @type {const} */ ({
@@ -529,8 +531,9 @@ export class Input {
         const done = this.padCapture;
         this.padCapture = null;
         done(hit === 1 ? -1 : hit);
-        // The button that answered presses nothing else until released.
-        this.padBlocked = new Set([...this.padHeld, 'back', 'confirm', 'jump', 'fire']);
+        // The button that answered, even one the binding refused (Start, the d-pad), and
+        // any other held then, press nothing until released (QA-13: Start closed the options).
+        this.padBlocked = new Set(PAD_EVERY);
       }
       return;
     }
