@@ -232,6 +232,8 @@ const SPLIT_TIE = 0.05;
  */
 const DODGE_THIRD = 1 / 3;
 const DODGE_HOLD = 0.8;
+/** Frames between two looks for dangers while a banner shows (RV-13, PF-3). */
+const DODGE_EVERY = 6;
 /** Dangers further than this from the hero (in tiles) are off screen anyway. */
 const DODGE_RANGE = 24;
 /** Moving dangers the banner keeps clear of. */
@@ -242,11 +244,11 @@ const SIGN_Z = 1.25;
 /**
  * Points of the cable pits that must stay in view: the cables at the top of each run of
  * hazard tiles, and the ⚡ sign standing in front of them. Cached per tile map.
- * @type {{tiles: unknown, points: number[]}}
+ * @type {{tiles: unknown, points: Float64Array}}
  */
-const PIT_POINTS = { tiles: null, points: [] };
+const PIT_POINTS = { tiles: /** @type {unknown} */ (null), points: new Float64Array(0) };
 
-/** @param {import('../game/sim.js').Sim} sim @returns {number[]} x, y, z triples */
+/** @param {import('../game/sim.js').Sim} sim @returns {Float64Array} x, y, z triples */
 function pitPoints(sim) {
   if (PIT_POINTS.tiles === sim.tiles) return PIT_POINTS.points;
   /** @type {number[]} */
@@ -256,8 +258,9 @@ function pitPoints(sim) {
       if (tileAt(sim, c, r) === TILE.HAZARD && tileAt(sim, c, r + 1) !== TILE.HAZARD)
         points.push(c + 0.5, r + 0.5, 0, c + 0.5, r + 0.36, SIGN_Z, c + 0.5, r + 1.2, SIGN_Z);
   PIT_POINTS.tiles = sim.tiles;
-  PIT_POINTS.points = points;
-  return points;
+  // A typed array, like the moving dangers' buffer: one kind of array for scan().
+  PIT_POINTS.points = Float64Array.from(points);
+  return PIT_POINTS.points;
 }
 
 const CHECKPOINT_LINES = [
@@ -338,61 +341,125 @@ export class Hud {
     this.dodging = '';
     /** Real seconds before the banner may move again. */
     this.dodgeHold = 0;
+    /** The banner showed last frame: one appearing places itself at once. */
+    this.dodgeShown = false;
+    /** Room and map the dangers were last looked for in, and frames until the next look. */
+    this.dodgeRoom = -1;
+    /** @type {unknown} */
+    this.dodgeTiles = null;
+    this.dodgeWait = 0;
+    /** The last look's answer (dangerThirds fills it in place). */
+    this.thirds = { low: false, high: false };
+    /** The loose slabs' and ceiling panels' points (x, y, z triples), reused. */
+    this.thingPoints = new Float64Array(48);
+    /** The banner's width, read once per text (a read per frame forces a layout). */
+    this.hintWidth = 0;
+    /** Touch screens: the banner sits at the top. Kept, its `matches` is live. */
+    this.coarse = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse)') : null;
   }
 
   /**
    * Which thirds of the screen hold a danger the help banner could hide, across the
-   * banner's width (all of it when unknown).
+   * banner's width (all of it when unknown). Fills and returns `this.thirds`: no
+   * allocation per call (RV-13, PF-3).
    * @param {import('../game/sim.js').Sim} sim
    * @returns {{low: boolean, high: boolean}}
    */
   dangerThirds(sim) {
-    const out = { low: false, high: false };
+    const out = this.thirds;
+    out.low = false;
+    out.high = false;
     const m = this.viewProj;
     if (!m) return out;
-    const wide = typeof innerWidth === 'number' && innerWidth > 0 && this.hintEl.offsetWidth > 0;
+    const wide = typeof innerWidth === 'number' && innerWidth > 0 && this.hintWidth > 0;
     // The banner's half width in device coordinates, plus a tile's worth of margin.
-    const half = wide ? Math.min(1, this.hintEl.offsetWidth / innerWidth + 0.12) : 1;
+    const half = wide ? Math.min(1, this.hintWidth / innerWidth + 0.12) : 1;
     const hx = sim.hero.x;
-    /** @param {number} x @param {number} y @param {number} z */
-    const look = (x, y, z) => {
-      if (Math.abs(x - hx) > DODGE_RANGE) return;
-      const p = project(m, x, y, z);
-      if (Math.abs(p.x) > half || Math.abs(p.y) > 1) return;
-      if (p.y < -DODGE_THIRD) out.low = true;
-      else if (p.y > DODGE_THIRD) out.high = true;
-    };
     if (sim.tiles) {
       const pts = pitPoints(sim);
-      for (let i = 0; i < pts.length; i += 3) look(pts[i], pts[i + 1], pts[i + 2]);
+      this.scan(m, half, hx, pts, pts.length);
     }
-    for (const t of sim.things)
-      if (t.alive && DODGE_THINGS.has(t.kind)) {
-        look(t.x + 0.5, t.y + 0.5, 0);
-        look(t.x + 0.5, t.y + 0.5, 0.9);
+    // The moving dangers' points, in a buffer kept from frame to frame.
+    const things = sim.things;
+    let buf = this.thingPoints;
+    let n = 0;
+    for (let i = 0; i < things.length; i++) {
+      const t = things[i];
+      if (!t.alive || !DODGE_THINGS.has(t.kind)) continue;
+      if (n + 6 > buf.length) {
+        const grown = new Float64Array(buf.length * 2);
+        grown.set(buf);
+        buf = this.thingPoints = grown;
       }
+      buf[n] = buf[n + 3] = t.x + 0.5;
+      buf[n + 1] = buf[n + 4] = t.y + 0.5;
+      buf[n + 2] = 0;
+      buf[n + 5] = 0.9;
+      n += 6;
+    }
+    if (n) this.scan(m, half, hx, buf, n);
     return out;
+  }
+
+  /**
+   * Marks the thirds holding one of `n / 3` danger points (x, y, z triples), projected in
+   * place: one loop, no call and no `{x, y}` per point (both box numbers in V8).
+   * @param {Float32Array} m @param {number} half @param {number} hx
+   * @param {Float64Array} pts @param {number} n
+   */
+  scan(m, half, hx, pts, n) {
+    const out = this.thirds;
+    for (let i = 0; i < n; i += 3) {
+      const x = pts[i];
+      if (Math.abs(x - hx) > DODGE_RANGE) continue;
+      const y = pts[i + 1];
+      const z = pts[i + 2];
+      const cw = m[3] * x + m[7] * y + m[11] * z + m[15];
+      const px = (m[0] * x + m[4] * y + m[8] * z + m[12]) / cw;
+      const py = (m[1] * x + m[5] * y + m[9] * z + m[13]) / cw;
+      if (Math.abs(px) > half || Math.abs(py) > 1) continue;
+      if (py < -DODGE_THIRD) out.low = true;
+      else if (py > DODGE_THIRD) out.high = true;
+    }
   }
 
   /**
    * Keeps the help banner off the dangers (JN-12): on PC it rises under the HUD while a
    * danger is in the bottom third, unless one is in the top third too; on touch screens
    * (the banner already sits at the top, the pads below) it fades while a danger is up there.
+   * The dangers are looked for when a banner appears, on a new room or map, and then every
+   * DODGE_EVERY frames (RV-13, PF-3). A banner fading out stays where it is (RV-12).
    * @param {import('../game/sim.js').Sim} sim @param {number} dt @param {boolean} shown
+   * @param {number} [room] The hero's room: entering another one looks again at once.
    */
-  dodge(sim, dt, shown) {
+  dodge(sim, dt, shown, room = -1) {
     this.dodgeHold = Math.max(0, this.dodgeHold - dt);
-    let want = '';
-    if (shown) {
-      const { low, high } = this.dangerThirds(sim);
-      const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-      if (touch) want = high ? 'veil' : '';
-      else if (low) want = high ? 'veil' : 'up';
+    // Fading out: moving now would drop it onto the danger it kept clear of (RV-12).
+    if (!shown) {
+      this.dodgeShown = false;
+      return;
     }
+    const fresh = !this.dodgeShown;
+    this.dodgeShown = true;
+    if (
+      fresh ||
+      room !== this.dodgeRoom ||
+      sim.tiles !== this.dodgeTiles ||
+      --this.dodgeWait <= 0
+    ) {
+      this.dangerThirds(sim);
+      this.dodgeRoom = room;
+      this.dodgeTiles = sim.tiles;
+      this.dodgeWait = DODGE_EVERY;
+    }
+    const { low, high } = this.thirds;
+    let want = '';
+    if (this.coarse?.matches) want = high ? 'veil' : '';
+    else if (low) want = high ? 'veil' : 'up';
     // Leaving a danger waits out the hold (counted from the last frame it showed);
-    // meeting one never waits.
+    // meeting one never waits, nor does a banner that just appeared.
     if (want) this.dodgeHold = DODGE_HOLD;
-    if (want === this.dodging || (want === '' && shown && this.dodgeHold > 0)) return;
+    if (want === this.dodging || (want === '' && !fresh && this.dodgeHold > 0)) return;
     this.dodging = want;
     this.hintEl.classList.toggle('up', want === 'up');
     this.hintEl.classList.toggle('veil', want === 'veil');
@@ -751,7 +818,8 @@ export class Hud {
         this.hintEl.append(document.createTextNode(hint));
       }
       this.hintEl.classList.toggle('show', Boolean(hint));
+      this.hintWidth = hint ? this.hintEl.offsetWidth : 0;
     }
-    this.dodge(sim, dt, Boolean(hint));
+    this.dodge(sim, dt, Boolean(hint), room);
   }
 }

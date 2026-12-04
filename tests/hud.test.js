@@ -128,7 +128,7 @@ Object.assign(globalThis, {
 
 const { DEATH_CAUSES, Hud, agree, deathLine, keyLine } = await import('../src/app/hud.js');
 const { LETHAL } = await import('../src/game/world.js');
-const { autoRoll, readingOrder, renderChapters, renderCredits, renderTrophies, trapTab } =
+const { Pauser, autoRoll, readingOrder, renderChapters, renderCredits, renderTrophies, trapTab } =
   await import('../src/app/menus.js');
 const { buildResults, gapText, readMedal, renderResults, secretsFound } =
   await import('../src/app/results.js');
@@ -158,6 +158,8 @@ const sim = (o = {}) =>
     })
   );
 const LEVEL = { rooms: ['Hall'], roomW: 20, keyLabel: 'Badge' };
+/** Two rooms of 20 tiles: x 25 is in the second. */
+const LEVEL2 = { rooms: ['Hall', 'Couloir'], roomW: 20, keyLabel: 'Badge' };
 /** @param {string} type @param {number} [x] @param {number} [y] @param {string} [cause] */
 const ev = (type, x = 10, y = 1, cause) => ({ type, x, y, cause });
 /** @param {InstanceType<typeof Hud>} hud */
@@ -1050,6 +1052,80 @@ describe('help banner and dangers (JN-12)', () => {
     expect(has(hud, 'up')).toBe(false);
   });
 
+  it('keeps the banner where it went while it fades out (RV-12)', () => {
+    const hud = new Hud();
+    hud.tick(0, camera());
+    hud.update(1 / 60, sim({ ...map([12]) }), LEVEL, TIP);
+    expect(has(hud, 'up')).toBe(true);
+    // The tip ends: `show` goes (a 0.25 s fade) and the banner must not drop onto the pit.
+    hud.update(1 / 60, sim({ ...map([12]) }), LEVEL, {});
+    expect(has(hud, 'show')).toBe(false);
+    expect(has(hud, 'up')).toBe(true);
+    for (let i = 0; i < 60; i++) hud.update(1 / 60, sim({ ...map([12]) }), LEVEL, {});
+    expect(has(hud, 'up')).toBe(true);
+    // The next banner, far from any danger, appears at the bottom at once.
+    hud.update(1 / 60, sim({ ...map([]) }), LEVEL, TIP);
+    expect(has(hud, 'show')).toBe(true);
+    expect(has(hud, 'up')).toBe(false);
+  });
+
+  it('reads the banner width once per hint, not per frame (RV-13, PF-3)', () => {
+    let widthReads = 0;
+    let mediaCalls = 0;
+    const was = globalThis.matchMedia;
+    const hint = fakeEl();
+    Object.defineProperty(hint, 'offsetWidth', {
+      get: () => {
+        widthReads++;
+        return 200;
+      },
+    });
+    els.hint = hint;
+    Object.assign(globalThis, {
+      innerWidth: 1280,
+      matchMedia: () => {
+        mediaCalls++;
+        return { matches: false };
+      },
+    });
+    try {
+      const hud = new Hud();
+      hud.tick(0, camera());
+      const looks = { n: 0 };
+      const look = hud.dangerThirds.bind(hud);
+      hud.dangerThirds = (s) => {
+        looks.n++;
+        return look(s);
+      };
+      mediaCalls = 0;
+      // Column 10 is under the 200 px banner (in a 1280 px window).
+      const s = sim({ ...map([10]) });
+      for (let i = 0; i < 12; i++) hud.update(1 / 60, s, LEVEL, TIP);
+      expect(has(hud, 'up')).toBe(true);
+      expect(widthReads).toBeLessThanOrEqual(2);
+      expect(mediaCalls).toBe(0);
+      // A look when the banner appears, then one every 6 frames.
+      expect(looks.n).toBeLessThanOrEqual(3);
+      // Another room: the banner looks again at once.
+      const before = looks.n;
+      hud.update(1 / 60, sim({ ...s, hero: { hearts: 3, x: 25, y: 1 } }), LEVEL2, TIP);
+      expect(looks.n).toBe(before + 1);
+    } finally {
+      Object.assign(globalThis, { matchMedia: was });
+      delete (/** @type {any} */ (globalThis).innerWidth);
+    }
+  });
+
+  it('looks for dangers without allocating a point per danger (RV-13, PF-3)', () => {
+    const hud = new Hud();
+    hud.tick(0, camera());
+    const s = sim({ ...map([11, 12, 13]) });
+    const first = hud.dangerThirds(s);
+    expect(first.low).toBe(true);
+    // The same answer object every call: nothing new per frame.
+    expect(hud.dangerThirds(s)).toBe(first);
+  });
+
   it('on touch screens (banner at the top) fades under a danger up there', () => {
     const was = globalThis.matchMedia;
     Object.assign(globalThis, { matchMedia: () => ({ matches: true }) });
@@ -1065,5 +1141,25 @@ describe('help banner and dangers (JN-12)', () => {
     } finally {
       Object.assign(globalThis, { matchMedia: was });
     }
+  });
+});
+
+describe('pause at any time (UI-1)', () => {
+  it('pause opens during a dialogue and resumes it', () => {
+    const pauser = new Pauser();
+    // A dialogue: Échap, Start or ❚❚ pause it, « Reprendre » goes back to it.
+    expect(pauser.open('talk')).toBe(true);
+    expect(pauser.resume()).toBe('talk');
+    // Options opened from the pause and closed again: still back to the dialogue.
+    pauser.open('talk');
+    expect(pauser.from).toBe('talk');
+    expect(pauser.resume()).toBe('talk');
+    // In play, as before.
+    expect(pauser.open('play')).toBe(true);
+    expect(pauser.resume()).toBe('play');
+    // Menus, results, the title: nothing to pause, the last answer stays.
+    for (const s of ['title', 'won', 'gameover', 'options', 'pause', 'interlude', 'credits'])
+      expect(pauser.open(s), s).toBe(false);
+    expect(pauser.resume()).toBe('play');
   });
 });

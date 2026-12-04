@@ -493,3 +493,38 @@ export function renderChapters(host, rowsFor, o) {
   }
   fill();
 }
+
+/** Screens a stage can pause from (UI-1): play, and a dialogue in it. */
+const PAUSABLE = new Set(['play', 'talk']);
+
+/**
+ * UI-1: pause at any time in a stage, a dialogue included. Remembers the screen the pause
+ * came from, so « Reprendre » (or Échap / Start again) goes back to the dialogue at the
+ * line it was on.
+ * @template {string} S
+ */
+export class Pauser {
+  constructor() {
+    /** The screen to go back to. @type {S | 'play'} */
+    this.from = 'play';
+  }
+
+  /** May the game pause from this screen? @param {string} screen */
+  static can(screen) {
+    return PAUSABLE.has(screen);
+  }
+
+  /** Notes where the pause comes from; false when there is nothing to pause. @param {S} screen */
+  open(screen) {
+    if (!Pauser.can(screen)) return false;
+    this.from = screen;
+    return true;
+  }
+
+  /** The screen « Reprendre » goes back to. @returns {S | 'play'} */
+  resume() {
+    const back = this.from;
+    this.from = 'play';
+    return back;
+  }
+}

@@ -42,6 +42,68 @@ export const ACTIONS = /** @type {const} */ ({
 });
 
 const BIND_KEY = 'naorush.keys';
+/** Gamepad settings (AY-1), apart from the keys: older games never wrote it. */
+const PAD_KEY = 'naorush.pad';
+
+/**
+ * Stick dead zones offered in the options (AY-1), as a share of full tilt. A worn stick
+ * that drifts wants « Forte », a light thumb « Faible ». `mid` is the default.
+ */
+export const DEAD_ZONES = /** @type {const} */ ({ low: 0.2, mid: 0.35, high: 0.5 });
+/** @typedef {keyof typeof DEAD_ZONES} DeadZone */
+
+/** Gamepad actions a player can move to another button, and their standard-mapping buttons. */
+export const PAD_ACTIONS = /** @type {const} */ ({ jump: [0], fire: [2, 3] });
+/** Buttons a rebind never takes: B (back), Back/Select, Start (pause), the d-pad. */
+const PAD_FIXED = new Set([1, 8, 9, 12, 13, 14, 15]);
+/** Highest standard-mapping button (the home button is 16). */
+const PAD_LAST = 16;
+
+/**
+ * The saved gamepad settings over the defaults, well-formed values only: a missing,
+ * old or damaged save gives the defaults (garde-fou 6).
+ * @param {unknown} saved
+ * @returns {{dead: DeadZone, jump: number, fire: number}} `jump`/`fire`: -1 = default buttons.
+ */
+export function readPadPrefs(saved) {
+  const out = { dead: /** @type {DeadZone} */ ('mid'), jump: -1, fire: -1 };
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return out;
+  const s = /** @type {Record<string, unknown>} */ (saved);
+  if (typeof s.dead === 'string' && s.dead in DEAD_ZONES)
+    out.dead = /** @type {DeadZone} */ (s.dead);
+  for (const a of /** @type {const} */ (['jump', 'fire'])) {
+    const b = s[a];
+    if (
+      Number.isInteger(b) &&
+      /** @type {number} */ (b) >= 0 &&
+      /** @type {number} */ (b) <= PAD_LAST &&
+      !PAD_FIXED.has(/** @type {number} */ (b))
+    )
+      out[a] = /** @type {number} */ (b);
+  }
+  // Two actions on one button: the save is damaged, both go back to their defaults.
+  if (out.jump >= 0 && out.jump === out.fire) out.jump = out.fire = -1;
+  return out;
+}
+
+/** Bits of {@link stickDirections}. */
+export const STICK = /** @type {const} */ ({ left: 1, right: 2, up: 4, down: 8 });
+
+/**
+ * The directions a stick points to (AY-1): a round dead zone of `dead` (share of full
+ * tilt), then eight sectors, the vertical ones narrower (within 60° of straight up or
+ * down) so a run pushed a little low does not read as « down ».
+ * @param {number} ax @param {number} ay @param {number} dead
+ * @returns {number} {@link STICK} bits.
+ */
+export function stickDirections(ax, ay, dead) {
+  const m = Math.hypot(ax, ay);
+  if (!(m > dead)) return 0;
+  let bits = 0;
+  if (Math.abs(ax) > m * 0.38) bits |= ax < 0 ? STICK.left : STICK.right;
+  if (Math.abs(ay) > m * 0.5) bits |= ay < 0 ? STICK.up : STICK.down;
+  return bits;
+}
 
 /**
  * What each physical key prints on this keyboard: `KeyQ` is « A » on a French AZERTY.
@@ -121,6 +183,50 @@ const PS_NAMES = /** @type {Record<keyof typeof ACTIONS, string>} */ ({
   fire: '□',
   pause: 'Options',
 });
+/** Every standard-mapping button by index, for a rebound action (AY-1). */
+const PAD_BUTTONS = {
+  xbox: [
+    'A',
+    'B',
+    'X',
+    'Y',
+    'LB',
+    'RB',
+    'LT',
+    'RT',
+    'Back',
+    'Start',
+    'L3',
+    'R3',
+    '▲',
+    '▼',
+    '◀',
+    '▶',
+    'Home',
+  ],
+  ps: [
+    '✕',
+    '○',
+    '□',
+    '△',
+    'L1',
+    'R1',
+    'L2',
+    'R2',
+    'Share',
+    'Options',
+    'L3',
+    'R3',
+    '▲',
+    '▼',
+    '◀',
+    '▶',
+    'PS',
+  ],
+};
+/** The name of a gamepad button. @param {number} button @param {PadKind} [pad] */
+export const padButtonName = (button, pad = 'xbox') =>
+  PAD_BUTTONS[pad][button] ?? `Bouton ${button + 1}`;
 /** The on-screen touch buttons (index.html, `.touch`). */
 const TOUCH_NAMES = /** @type {Record<keyof typeof ACTIONS, string>} */ ({
   left: '◀',
@@ -138,10 +244,12 @@ const TOUCH_NAMES = /** @type {Record<keyof typeof ACTIONS, string>} */ ({
  * @param {Device} device
  * @param {string} [code] Keyboard: the key bound to the action (default key otherwise).
  * @param {PadKind} [pad]
+ * @param {number} [button] Gamepad: the button the player moved the action to (AY-1).
  */
-export function controlName(action, device, code, pad = 'xbox') {
+export function controlName(action, device, code, pad = 'xbox', button = -1) {
   if (device === 'touch') return TOUCH_NAMES[action];
-  if (device === 'pad') return (pad === 'ps' ? PS_NAMES : PAD_NAMES)[action];
+  if (device === 'pad')
+    return button >= 0 ? padButtonName(button, pad) : (pad === 'ps' ? PS_NAMES : PAD_NAMES)[action];
   return keyName(code || ACTIONS[action]);
 }
 
@@ -202,6 +310,12 @@ export class Input {
       if (a in ACTIONS && typeof c === 'string' && c) this.custom[a] = c;
     /** Waiting for a key to bind. @type {((code: string) => void) | null} */
     this.capture = null;
+    /** Gamepad dead zone and rebound buttons (AY-1). */
+    this.padPrefs = readPadPrefs(load(PAD_KEY, {}));
+    /** Waiting for a gamepad button to bind (-1: cancelled with B). @type {((button: number) => void) | null} */
+    this.padCapture = null;
+    /** Gamepad buttons down last frame, by index, for the capture. @type {boolean[]} */
+    this.padDown = [];
     /** Gamepad buttons held last frame. @type {Set<string>} */
     this.padHeld = new Set();
     /** Gamepad buttons to ignore until released. @type {Set<string>} */
@@ -282,7 +396,42 @@ export class Input {
 
   /** The name of the control for an action on the device in use. @param {keyof typeof ACTIONS} action */
   label(action) {
-    return controlName(action, this.device, this.binding(action), this.pad);
+    return controlName(action, this.device, this.binding(action), this.pad, this.padButton(action));
+  }
+
+  /** The button a player moved a gamepad action to, or -1. @param {string} action */
+  padButton(action) {
+    return action === 'jump' || action === 'fire' ? this.padPrefs[action] : -1;
+  }
+
+  /** The stick's dead zone: « Faible », « Moyenne » or « Forte ». @param {DeadZone} dead */
+  setDeadZone(dead) {
+    if (!(dead in DEAD_ZONES)) return;
+    this.padPrefs.dead = dead;
+    store(PAD_KEY, this.padPrefs);
+  }
+
+  /**
+   * Moves a gamepad action to a button; the other action gives it up. B, Start, Back and
+   * the d-pad stay where they are. Returns false when the button cannot be taken.
+   * @param {keyof typeof PAD_ACTIONS} action @param {number} button
+   */
+  bindPad(action, button) {
+    if (!(action in PAD_ACTIONS) || PAD_FIXED.has(button) || !(button >= 0 && button <= PAD_LAST))
+      return false;
+    const other = action === 'jump' ? 'fire' : 'jump';
+    const otherButtons = this.padPrefs[other] >= 0 ? [this.padPrefs[other]] : PAD_ACTIONS[other];
+    if (otherButtons.includes(/** @type {never} */ (button)))
+      this.padPrefs[other] =
+        this.padPrefs[action] >= 0 ? this.padPrefs[action] : PAD_ACTIONS[action][0];
+    this.padPrefs[action] = button;
+    store(PAD_KEY, this.padPrefs);
+    return true;
+  }
+
+  resetPad() {
+    this.padPrefs = readPadPrefs({});
+    store(PAD_KEY, this.padPrefs);
   }
 
   /** @param {Device} device */
@@ -360,20 +509,45 @@ export class Input {
     }
   }
 
-  /** Standard-mapping gamepads: stick or d-pad, A jump, X or Y fire, B back, Start pause. */
+  /**
+   * Standard-mapping gamepads: stick (dead zone from the options) or d-pad, A jump, X or Y
+   * fire (both movable, AY-1), B back, Start pause.
+   */
   pollGamepad() {
     const pad = [...(navigator.getGamepads?.() ?? [])].find(Boolean);
     if (!pad) return;
     const b = (/** @type {number} */ i) => Boolean(pad.buttons[i]?.pressed);
-    const ax = pad.axes[0] ?? 0,
-      ay = pad.axes[1] ?? 0;
+    // Options: the next button pressed takes the action (B cancels).
+    if (this.padCapture) {
+      let hit = -1;
+      for (let i = 0; i < pad.buttons.length; i++) {
+        const down = b(i);
+        if (down && !this.padDown[i] && hit < 0) hit = i;
+        this.padDown[i] = down;
+      }
+      if (hit >= 0) {
+        const done = this.padCapture;
+        this.padCapture = null;
+        done(hit === 1 ? -1 : hit);
+        // The button that answered presses nothing else until released.
+        this.padBlocked = new Set([...this.padHeld, 'back', 'confirm', 'jump', 'fire']);
+      }
+      return;
+    }
+    for (let i = 0; i < pad.buttons.length; i++) this.padDown[i] = b(i);
+    const stick = stickDirections(
+      pad.axes[0] ?? 0,
+      pad.axes[1] ?? 0,
+      DEAD_ZONES[this.padPrefs.dead],
+    );
+    const { jump, fire } = this.padPrefs;
     const now = new Set();
-    if (ax < -0.4 || b(14)) now.add('left');
-    if (ax > 0.4 || b(15)) now.add('right');
-    if (ay < -0.5 || b(12)) now.add('up');
-    if (ay > 0.5 || b(13)) now.add('down');
-    if (b(0)) now.add('jump');
-    if (b(2) || b(3)) now.add('fire');
+    if (stick & STICK.left || b(14)) now.add('left');
+    if (stick & STICK.right || b(15)) now.add('right');
+    if (stick & STICK.up || b(12)) now.add('up');
+    if (stick & STICK.down || b(13)) now.add('down');
+    if (jump >= 0 ? b(jump) : b(0)) now.add('jump');
+    if (fire >= 0 ? b(fire) : b(2) || b(3)) now.add('fire');
     if (b(1)) now.add('back');
     if (b(9)) now.add('pause');
     if (b(0)) now.add('confirm');

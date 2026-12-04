@@ -146,6 +146,13 @@ body:not([data-screen='play']) .touch {
   opacity: 0;
   visibility: hidden;
 }
+/* UI-1: a dialogue can be paused too; of the HUD, only the pause button shows. */
+body[data-screen='talk'] .hud {
+  opacity: 1;
+}
+body[data-screen='talk'] #pauseBtn {
+  visibility: visible;
+}
 .hud-left,
 .hud-right {
   display: flex;

@@ -11,6 +11,7 @@ import {
   autoRoll,
   chapterRows,
   clearFloor,
+  Pauser,
   readingOrder,
   renderCast,
   renderChapters,
@@ -189,6 +190,8 @@ const FIRST_FOCUS = /** @type {Partial<Record<Screen, string>>} */ ({
   talk: 'talkNext',
   interlude: 'interludeSkip',
 });
+/** UI-1: where « Reprendre » goes back to (a dialogue can be paused too). @type {Pauser<Screen>} */
+const pauser = new Pauser();
 /** @param {Screen} next */
 function show(next) {
   screen = next;
@@ -475,20 +478,21 @@ $('again').onclick =
     () => (challenge ? beginStage(stage) : startFrom(stage));
 $('resume').onclick = () => {
   audio.sfx('resume');
-  show('play');
+  show(pauser.resume());
 };
 $('goResume').onclick = () => {
   audio.stage(level, heroId);
   show('play');
 };
 $('quit').onclick = $('menu').onclick = $('goMenu').onclick = $('creditsClose').onclick = toMenu;
-$('pauseBtn').onclick = () => screen === 'play' && pause();
+$('pauseBtn').onclick = () => pause();
 $('readerClose').onclick = () => {
   audio.sfx('back');
   show('play');
 };
 $('talk').onclick = () => screen === 'talk' && dialogue.advance();
 function pause() {
+  if (!pauser.open(screen)) return;
   $('pauseInfo').textContent =
     `${level.name} · ${count(sim.tickets, 'ticket')} · secrets ${sim.secrets}/${sim.secretTotal} · ` +
     `${clock(sim.time)}`;
@@ -631,13 +635,14 @@ $('postersClose').onclick = () => {
 function closeOptions() {
   audio.sfx('back');
   input.capture = null;
+  input.padCapture = null;
   show(optionsFrom === 'pause' || optionsFrom === 'gameover' ? optionsFrom : 'title');
 }
 $('optionsClose').onclick = closeOptions;
 // Switching tabs or apps pauses the game and the sound.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    if (screen === 'play') pause();
+    pause();
     audio.ctx?.suspend().catch(() => {});
   } else audio.ctx?.resume().catch(() => {});
 });
@@ -645,7 +650,7 @@ document.addEventListener('visibilitychange', () => {
 // nothing must hurt the hero), then reloads cleanly when the context comes back.
 canvas.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
-  if (screen === 'play') pause();
+  pause();
 });
 canvas.addEventListener('webglcontextrestored', () => location.reload());
 // Browsers only allow sound after a user gesture.
@@ -1273,7 +1278,7 @@ function frame(now) {
       (input.pressed('pause') || input.pressed('back'))
     ) {
       audio.sfx(screen === 'pause' ? 'resume' : 'back');
-      show('play');
+      show(screen === 'pause' ? pauser.resume() : 'play');
     } else if (
       screen === 'interlude' &&
       (input.pressed('back') || input.pressed('pause') || input.pressed('jump'))
@@ -1282,6 +1287,7 @@ function frame(now) {
     } else if (screen !== 'talk' && menuInput()) {
       /* handled */
     } else if (screen === 'title' && input.pressed('confirm')) newGame();
+    else if (screen === 'talk' && input.pressed('pause')) pause();
     else if (screen === 'talk') {
       dialogue.update(dt);
       if (input.pressed('confirm') || input.pressed('jump') || input.pressed('fire'))

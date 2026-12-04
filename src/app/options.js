@@ -1,4 +1,4 @@
-import { ACTIONS, keyName } from './input.js';
+import { ACTIONS, PAD_ACTIONS, keyName, padButtonName } from './input.js';
 import { load, store } from './storage.js';
 import { HERO } from '../game/world.js';
 
@@ -177,15 +177,53 @@ export function setupOptions(audio, input, changed) {
     renderKeys();
   };
 
+  // AY-1: the stick's dead zone, and jump and fire on the buttons the player picks.
+  const deadSelect = /** @type {HTMLSelectElement} */ ($('optDead'));
+  deadSelect.onchange = () =>
+    input.setDeadZone(/** @type {import('./input.js').DeadZone} */ (deadSelect.value));
+  const renderPad = () => {
+    relabel();
+    $('padList').replaceChildren(
+      ...Object.keys(PAD_ACTIONS).map((a) => {
+        const action = /** @type {keyof typeof PAD_ACTIONS} */ (a);
+        const row = document.createElement('button');
+        row.className = 'keyrow';
+        const label = document.createElement('span');
+        label.textContent = ACTION_LABELS[action];
+        const key = document.createElement('kbd');
+        const b = input.padButton(action);
+        key.textContent = padButtonName(b >= 0 ? b : PAD_ACTIONS[action][0], input.pad);
+        row.append(label, key);
+        row.onclick = () => {
+          key.textContent = '…';
+          input.padCapture = (button) => {
+            if (button >= 0) input.bindPad(action, button);
+            audio.sfx('select');
+            renderPad();
+          };
+        };
+        return row;
+      }),
+    );
+  };
+  $('padReset').onclick = () => {
+    input.resetPad();
+    deadSelect.value = input.padPrefs.dead;
+    renderPad();
+  };
+
   /** Fills the form with the current settings before showing it. */
   return function refresh() {
     input.capture = null;
+    input.padCapture = null;
     field('volMusic').value = String(audio.getVolume('music'));
     field('volSfx').value = String(audio.getVolume('sfx'));
     for (const [id, k] of SWITCHES) field(id).checked = prefs[k];
     padSelect.value = prefs.pad;
     /** @type {HTMLSelectElement} */ ($('optSpeed')).value = String(prefs.speed);
     renderKeys();
+    deadSelect.value = input.padPrefs.dead;
+    renderPad();
   };
 }
 

@@ -272,3 +272,122 @@ describe('screen changes (UI-2)', () => {
     }
   });
 });
+
+describe('gamepad dead zone and buttons (AY-1)', () => {
+  /** @type {Record<string, string>} */
+  let saved = {};
+  /** @type {{pressed: boolean}[]} */
+  let buttons = [];
+  const pad = { id: 'Xbox', axes: [0, 0], buttons: /** @type {{pressed: boolean}[]} */ ([]) };
+  /** @param {Record<string, unknown>} [save] Saved entries, as JSON. */
+  const make = (save = {}) => {
+    saved = Object.fromEntries(Object.entries(save).map(([k, v]) => [k, JSON.stringify(v)]));
+    buttons = Array.from({ length: 17 }, () => ({ pressed: false }));
+    pad.buttons = buttons;
+    pad.axes = [0, 0];
+    Object.assign(globalThis, {
+      addEventListener: () => {},
+      matchMedia: () => ({ matches: false }),
+      localStorage: {
+        getItem: (/** @type {string} */ k) => saved[k] ?? null,
+        setItem: (/** @type {string} */ k, /** @type {string} */ v) => (saved[k] = v),
+      },
+      document: {
+        body: { dataset: { screen: 'play' }, classList: { remove() {}, add() {} } },
+        querySelectorAll: () => [],
+      },
+    });
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { getGamepads: () => [pad] },
+      configurable: true,
+    });
+    return new Input();
+  };
+  /** @param {Input} input @param {number} ax @param {number} ay */
+  const stick = (input, ax, ay) => {
+    pad.axes = [ax, ay];
+    input.pollGamepad();
+    const s = input.state();
+    return ['left', 'right', 'up', 'down'].filter((k) => s[/** @type {'left'} */ (k)]).join(' ');
+  };
+
+  it('reads a rebound pad button and a wider dead zone, and old saves still load', () => {
+    // A save from before AY-1: key bindings only. Everything works as it did.
+    const old = make({ 'naorush.keys': { jump: 'KeyL' } });
+    expect(old.binding('jump')).toBe('KeyL');
+    expect(old.padPrefs).toEqual({ dead: 'mid', jump: -1, fire: -1 });
+    expect(stick(old, 0.9, 0)).toBe('right');
+    buttons[0].pressed = true;
+    old.pollGamepad();
+    expect(old.state().jump).toBe(true);
+    // A drifting stick (0.45 at rest) wants a strong dead zone; a light thumb a weak one.
+    const strong = make({ 'naorush.pad': { dead: 'high' } });
+    expect(stick(strong, 0.45, 0)).toBe('');
+    const weak = make({ 'naorush.pad': { dead: 'low' } });
+    expect(stick(weak, 0.3, 0)).toBe('right');
+    // Jump moved to RB, fire to A.
+    const moved = make({ 'naorush.pad': { jump: 5, fire: 0 } });
+    buttons[5].pressed = true;
+    moved.pollGamepad();
+    expect(moved.state().jump).toBe(true);
+    expect(moved.state().fire).toBe(false);
+    buttons[5].pressed = false;
+    buttons[0].pressed = true;
+    moved.pollGamepad();
+    expect(moved.state()).toMatchObject({ jump: false, fire: true });
+    moved.setDevice('pad');
+    expect(moved.label('jump')).toBe('RB');
+    moved.pad = 'ps';
+    expect(moved.label('fire')).toBe('✕');
+    // A damaged save never breaks the pad: back to the defaults.
+    for (const bad of [
+      { dead: 'énorme', jump: 9, fire: 'X' },
+      { jump: 4, fire: 4 },
+      [1, 2],
+      'high',
+      { jump: 1.5, fire: -3 },
+    ])
+      expect(make({ 'naorush.pad': bad }).padPrefs).toEqual({ dead: 'mid', jump: -1, fire: -1 });
+  });
+
+  it('reads the stick in eight sectors: a run pushed a little low stays a run', () => {
+    const input = make();
+    expect(stick(input, 0.9, 0.4)).toBe('right');
+    expect(stick(input, -0.9, -0.4)).toBe('left');
+    expect(stick(input, 0.7, 0.7)).toBe('right down');
+    expect(stick(input, 0.1, -0.9)).toBe('up');
+    // Inside the dead zone, even on a diagonal: nothing.
+    expect(stick(input, 0.2, 0.2)).toBe('');
+  });
+
+  it('binds the next button pressed, swaps a taken one, and keeps B and Start', () => {
+    const input = make();
+    buttons[0].pressed = true;
+    input.pollGamepad();
+    /** @type {number[]} */
+    const got = [];
+    input.padCapture = (b) => got.push(b);
+    // A, still held from opening the row, does not answer; RB does.
+    input.pollGamepad();
+    expect(got).toEqual([]);
+    buttons[5].pressed = true;
+    input.pollGamepad();
+    expect(got).toEqual([5]);
+    expect(input.padCapture).toBe(null);
+    // B cancels.
+    input.padCapture = (b) => got.push(b);
+    buttons[1].pressed = true;
+    input.pollGamepad();
+    expect(got).toEqual([5, -1]);
+    expect(input.bindPad('jump', 9)).toBe(false);
+    expect(input.bindPad('jump', 1)).toBe(false);
+    // Jump on X: fire (X or Y) gives it up and takes A.
+    expect(input.bindPad('jump', 2)).toBe(true);
+    expect(input.padPrefs).toMatchObject({ jump: 2, fire: 0 });
+    expect(JSON.parse(saved['naorush.pad'])).toMatchObject({ jump: 2, fire: 0 });
+    input.setDeadZone('high');
+    expect(JSON.parse(saved['naorush.pad']).dead).toBe('high');
+    input.resetPad();
+    expect(input.padPrefs).toEqual({ dead: 'mid', jump: -1, fire: -1 });
+  });
+});
