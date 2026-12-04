@@ -150,7 +150,6 @@ function ceilingCap(dist, low, bounds) {
  * @param {number} visW @param {number} facing @param {number} run
  */
 export function portraitLead(visW, facing, run) {
-  // The hero's back stays EDGE_KEEP of the width in from the edge (AV-22).
   // The hero's back stays EDGE_KEEP of the width in from the edge (AV-22): the standing
   // lead stops short of it; a runner's is held there by Camera#update.
   const keep = visW * (0.5 - EDGE_KEEP) - HERO_HALF;
@@ -176,9 +175,20 @@ export function portraitLead(visW, facing, run) {
  *   the screen may rise that much higher (under the HUD), up to the ceiling slab's top.
  * @param {number} [run] Hero's horizontal speed (tiles/s, smoothed): upright phones lead
  *   further ahead of a runner (GP-5).
+ * @param {number | null} [drop] The drop kept in view ({@link Camera#keepDrop}), when it is
+ *   not `focus.drop` (RV-11: turned round at a rim, the pads' allowance stays).
  * @returns {[number, number]}
  */
-export function cameraTarget(aspect, visH, focus, bounds, look = 0, hud = 0, run = 0) {
+export function cameraTarget(
+  aspect,
+  visH,
+  focus,
+  bounds,
+  look = 0,
+  hud = 0,
+  run = 0,
+  drop = focus.drop,
+) {
   const visW = visH * aspect;
   const lead =
     aspect < 1 ? portraitLead(visW, focus.facing, run) : focus.facing * Math.min(2.5, visW * 0.12);
@@ -188,7 +198,7 @@ export function cameraTarget(aspect, visH, focus, bounds, look = 0, hud = 0, run
   const cap = ceilingCap(visH / 2 / TAN, focus.low ?? 0, bounds) + Math.min(hud, CEILING_SHOW);
   // At the rim of a drop on a touch screen, the bottom of the view may go as far below
   // the floor as the pads are tall: cables on the bottom row show above them (AV-21).
-  const pads = focus.drop === null || focus.drop === undefined ? 0 : (focus.pads ?? 0);
+  const pads = drop === null || drop === undefined ? 0 : (focus.pads ?? 0);
   const y0 = visH / 2 + 0.6 - pads,
     y1 = Math.min(cap, bounds.h - visH / 2 + 0.3 + (bounds.sky ?? 0) + hud);
   const ty =
@@ -375,7 +385,9 @@ export class Camera {
       (threat ? up : Math.min(fallLook(this.vy), ahead)) +
       (peek > 0 ? PEEK_UP : peek < 0 ? -PEEK_DOWN : 0) +
       (visH - fitH) / 2;
-    const aim = cameraTarget(aspect, visH, focus, bounds, look, visH * band, this.vx);
+    // The kept drop keeps the pads' allowance too, turned round at its rim (RV-11).
+    const kept = drop ?? focus.drop;
+    const aim = cameraTarget(aspect, visH, focus, bounds, look, visH * band, this.vx, kept);
     const ty = aim[1];
     let tx = aim[0];
     // The panel stays across the view too (an upright phone's lead could leave it out).

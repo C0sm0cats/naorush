@@ -341,11 +341,15 @@ export function dropAhead(s) {
 /** A ceiling panel this close (tiles, across) to the hero's centre is framed (JN-8). */
 const CEILING_NEAR = 2;
 
+/** The panel {@link ceilingThreat} hands out: one object, rewritten every call (RV-14). */
+const THREAT = { x: 0, y: 0 };
+
 /**
  * Where the camera should look up (JN-8): the middle of the highest ceiling panel or
  * shelf of binders, armed, shaking or falling, within CEILING_NEAR tiles across of the
  * hero and above their head with nothing solid in between (the one that can fall on
- * them). Null when none.
+ * them). Null when none. Allocates nothing: the answer is the same shared object every
+ * call, valid until the next one.
  * @param {World & {hero: Hero, things: {kind: string, state?: string, x: number, y: number}[]}} s
  * @returns {{x: number, y: number} | null} The panel's middle (world tiles), to bring into view.
  */
@@ -354,17 +358,20 @@ export function ceilingThreat(s) {
   if (hero.state === 'dead') return null;
   const mid = hero.x + HERO.w / 2;
   const head = hero.y + HERO.h;
-  /** @type {{x: number, y: number} | null} */
-  let best = null;
+  let found = false;
   for (const t of s.things) {
     if (t.kind !== 'panel' || t.state === 'broken' || t.state === 'gone') continue;
     if (Math.abs(t.x + 0.5 - mid) >= CEILING_NEAR || t.y < head) continue;
     let clear = true;
     for (let r = Math.ceil(t.y) - 1; r >= Math.floor(head) && clear; r--)
       if (solid(s, Math.floor(t.x + 0.5), r)) clear = false;
-    if (clear && (best === null || t.y + 0.5 > best.y)) best = { x: t.x + 0.5, y: t.y + 0.5 };
+    if (clear && (!found || t.y + 0.5 > THREAT.y)) {
+      found = true;
+      THREAT.x = t.x + 0.5;
+      THREAT.y = t.y + 0.5;
+    }
   }
-  return best;
+  return found ? THREAT : null;
 }
 
 /**

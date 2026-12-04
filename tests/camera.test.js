@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 import { LEVELS } from '../src/data/levels/index.js';
 import { HERO, createSim, dropAhead, step } from '../src/game/sim.js';
 import { solve } from '../src/game/solver.js';
@@ -15,6 +19,10 @@ import {
   viewHeight,
 } from '../src/app/camera.js';
 import { ROOFTOP } from '../src/data/levels/rooftop.js';
+
+// staging.js reads navigator at load (the fight framing of the GP-5 routes).
+globalThis.navigator ??= /** @type {Navigator} */ ({ webdriver: false });
+const { fightFocus } = await import('../src/app/staging.js');
 
 const FOV = (30 * Math.PI) / 180;
 const LEVEL = { w: 100, h: 12 };
@@ -490,6 +498,11 @@ describe('the bottom of a drop shows before the jump (GP-6)', () => {
             expect(ndcY(m, x, y + HERO.h), `${tag}: head`).toBeLessThan(0.95);
             // No zoom for it (RA-8).
             expect(visible(cam)).toBeCloseTo(followHeight(UPRIGHT, s.h + bounds.sky), 1);
+            // Turned round on the rim for 2 s (RV-11): the cables stay over the pads.
+            s.hero.facing = -side;
+            const back = { ...focus, facing: -side, drop: dropAhead(s) };
+            for (let i = 0; i < 120; i++) cam.update(1 / 60, UPRIGHT, back, bounds);
+            expect(ndcY(m, bx, r + 1), `${tag}: turned round`).toBeGreaterThan(padTop);
           }
         }
     }
@@ -519,10 +532,14 @@ describe('the bottom of a drop shows before the jump (GP-6)', () => {
     expect(shot.cam.y).toBeCloseTo(plain.cam.y, 6);
   });
 
-  it('turning round at a rim does not swing the view more than a tile', () => {
-    // Every rim of every stage where the hero, facing out, sees a drop to show (QA-8):
-    // settled facing it, then turned round on the spot (and back), the view stays put,
-    // even with a shallower drop behind; walking away from the rim, it comes back up.
+  /**
+   * Every rim of every stage where the hero, facing out, sees a drop to show (QA-8):
+   * settled facing it, then turned round on the spot (and back), the view stays put,
+   * even with a shallower drop behind; walking away from the rim, it comes back up.
+   * On a touch screen the followed height is lowered by the pads (main.js touchLift).
+   * @param {number} aspect @param {number} pads
+   */
+  function turnAtRims(aspect, pads) {
     let rims = 0;
     for (const L of LEVELS) {
       const s = sim(L);
@@ -536,7 +553,7 @@ describe('the bottom of a drop shows before the jump (GP-6)', () => {
             const place = (/** @type {number} */ hx, /** @type {number} */ facing) => {
               Object.assign(s.hero, { x: hx - HERO.w / 2, y, vx: 0, vy: 0, facing });
               s.hero.state = 'ground';
-              return { x: hx, y, facing, drop: dropAhead(s) };
+              return { x: hx, y: y - pads, facing, drop: dropAhead(s), pads };
             };
             const back = place(x, -side);
             const out = place(x, side);
@@ -546,15 +563,15 @@ describe('the bottom of a drop shows before the jump (GP-6)', () => {
             rims++;
             const tag = `${L.id} rim ${col},${y} facing ${side}`;
             const cam = new Camera();
-            cam.snap(x, y);
-            for (let i = 0; i < 240; i++) cam.update(1 / 60, PC, out, bounds);
+            cam.snap(x, y - pads);
+            for (let i = 0; i < 240; i++) cam.update(1 / 60, aspect, out, bounds);
             const y0 = cam.y;
             const h0 = visible(cam);
             let worst = 0;
             // Turned round for 2 s, then facing the drop again for 2 s.
             for (const focus of [back, out])
               for (let i = 0; i < 120; i++) {
-                cam.update(1 / 60, PC, focus, bounds);
+                cam.update(1 / 60, aspect, focus, bounds);
                 worst = Math.max(worst, Math.abs(cam.y - y0), Math.abs(visible(cam) - h0));
               }
             expect(worst, tag).toBeLessThanOrEqual(1);
@@ -562,16 +579,25 @@ describe('the bottom of a drop shows before the jump (GP-6)', () => {
             const away = place(x - side * 4, -side);
             if (away.drop !== null) continue;
             const flat = new Camera();
-            flat.snap(away.x, y);
+            flat.snap(away.x, away.y);
             for (let i = 0; i < 240; i++) {
-              cam.update(1 / 60, PC, away, bounds);
-              flat.update(1 / 60, PC, away, bounds);
+              cam.update(1 / 60, aspect, away, bounds);
+              flat.update(1 / 60, aspect, away, bounds);
             }
             expect(cam.y, `${tag}: let go`).toBeCloseTo(flat.y, 2);
           }
         }
     }
-    expect(rims).toBeGreaterThanOrEqual(40);
+    return rims;
+  }
+
+  it('turning round at a rim does not swing the view more than a tile', () => {
+    expect(turnAtRims(PC, 0)).toBeGreaterThanOrEqual(40);
+  });
+
+  it('turning round at a rim does not swing the view more than a tile, on an upright phone with pads (QA-8, AV-21)', () => {
+    // RV-11: the drop kept in view also keeps the pads' allowance below the floor.
+    expect(turnAtRims(UPRIGHT, 1.1)).toBeGreaterThanOrEqual(40);
   });
 });
 
@@ -648,6 +674,24 @@ describe('a ceiling panel about to fall is in view (JN-8)', () => {
     t.state = 'broken';
     expect(ceilingThreat(s)).toBeNull();
   });
+
+  it('ceilingThreat hands out the same object every frame', () => {
+    // RV-14: called every frame by main.js, it allocates nothing, and still picks the
+    // highest panel of two in reach.
+    const s = sim(
+      room(12, [
+        ['S', 2, 3],
+        ['F', 5, 8],
+        ['F', 6, 9],
+      ]),
+    );
+    s.hero.x = 5.9 - HERO.w / 2;
+    const a = ceilingThreat(s);
+    const b = ceilingThreat(s);
+    expect(a).not.toBeNull();
+    expect(b).toBe(a);
+    expect(b).toEqual({ x: 6.5, y: 9.5 });
+  });
 });
 
 describe('an upright phone leads a runner further (GP-5)', () => {
@@ -694,65 +738,219 @@ describe('an upright phone leads a runner further (GP-5)', () => {
 });
 
 describe('jumps of the solver’s route (A2, GP-5)', () => {
-  // The parking, first stage: every jump of the solver's winning route, the camera
-  // followed step by step as main.js feeds it; at take-off, is the landing in the frame?
-  /** @type {Record<string, import('../src/game/sim.js').Input[]>} */
-  const plans = {};
-  const DEVICES = { pc: [1280 / 720, 0], portrait: [412 / 915, 1.1] };
-  /** @param {'kevin'|'charline'} hero @param {'pc'|'portrait'} dev */
-  function jumps(hero, dev) {
-    const level = LEVELS[0];
-    plans[hero] ??= solve(createSim(level, hero), { maxNodes: 200000 }).inputs;
-    const [aspect, lift] = DEVICES[dev];
-    const s = createSim(level, hero);
-    const bounds = { w: s.w, h: s.h, sky: 0 };
-    const cam = new Camera();
-    cam.snap(s.hero.x, s.hero.y + 3);
+  // Every stage: every jump of the solver's winning route, the camera followed step by
+  // step as main.js feeds it; at take-off, is the landing in the frame? Plans come from a
+  // disk cache shared with scripts/kit.js (same file names and key: level, hero, budget
+  // and every file of src/game), solved once per change of the simulation.
+  const KEYS = /** @type {const} */ (['left', 'right', 'up', 'down', 'jump', 'fire']);
+  /** The 64 possible inputs, shared (a plan is a list of [input bits, frames] runs). */
+  const INPUTS = Array.from(
+    { length: 64 },
+    (_, bits) =>
+      /** @type {import('../src/game/sim.js').Input} */ (
+        Object.fromEntries(KEYS.map((k, i) => [k, Boolean(bits & (1 << i))]))
+      ),
+  );
+  /**
+   * The routes the camera is judged on (tests/camera-routes.json, "bits*frames" runs): the
+   * solver's winning plans at the commit of the test, kept so this test never searches
+   * (minutes and half a gigabyte on the roof). A route that no longer wins (the simulation
+   * changed) is solved again, through the kit's disk cache, with a warning: refresh the
+   * file with `NAO_ROUTES=1 npx vitest run tests/camera.test.js -t "jumps of the solver"`.
+   */
+  const ROUTES = /** @type {Record<string, string>} */ (
+    JSON.parse(readFileSync(new URL('./camera-routes.json', import.meta.url), 'utf8'))
+  );
+  /** @param {string} route @returns {Array<[number, number]>} */
+  const runsOf = (route) =>
+    route.split(' ').map((r) => /** @type {[number, number]} */ (r.split('*').map(Number)));
+  /**
+   * The solver's plan as [input bits, frames] runs, from the kit's disk cache when the
+   * same level, hero, budget and simulation were solved before, else solved and kept there.
+   * @param {number} index @param {'kevin'|'charline'} hero
+   * @returns {Array<[number, number]>}
+   */
+  function solved(index, hero) {
+    const level = LEVELS[index];
+    const nodes = level.boss ? 500000 : 200000;
+    const game = new URL('../src/game/', import.meta.url);
+    const hash = createHash('sha1').update(JSON.stringify([level, hero, undefined, nodes]));
+    for (const f of readdirSync(game).sort()) hash.update(f).update(readFileSync(new URL(f, game)));
+    const dir = join(tmpdir(), 'naorush-plans');
+    const file = join(dir, `${level.id}-${hero}-${hash.digest('hex').slice(0, 16)}.json`);
+    try {
+      return JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      // Not solved yet: solve it, and keep it.
+    }
+    const plan = solve(createSim(level, hero), { maxNodes: nodes });
+    expect(plan.won, `${level.id} ${hero}: solved`).toBe(true);
     /** @type {Array<[number, number]>} */
-    const out = [];
-    /** @type {{f: number, m: Float32Array} | null} */
-    let open = null;
-    plans[hero].forEach((inp, f) => {
-      step(s, inp);
-      const h = s.hero;
-      const focus = {
-        x: h.x + HERO.w / 2,
-        y: h.y - lift,
-        facing: h.facing,
-        peek: h.peek,
-        drop: dropAhead(s),
+    const runs = [];
+    for (const i of plan.inputs) {
+      const bits = KEYS.reduce((b, k, j) => b | (i[k] ? 1 << j : 0), 0);
+      const last = runs[runs.length - 1];
+      if (last && last[0] === bits) last[1]++;
+      else runs.push([bits, 1]);
+    }
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, JSON.stringify(runs));
+    return runs;
+  }
+  /** Routes solved again this run (NAO_ROUTES=1 writes them all back). */
+  const fresh = new Map();
+  afterAll(() => {
+    if (!process.env.NAO_ROUTES) return;
+    const all = { ...ROUTES };
+    for (const [key, runs] of fresh)
+      all[key] = runs.map((/** @type {number[]} */ r) => r.join('*')).join(' ');
+    const lines = Object.entries(all).map(
+      ([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`,
+    );
+    writeFileSync(new URL('./camera-routes.json', import.meta.url), `{\n${lines.join(',\n')}\n}\n`);
+  });
+  /** Upright phones follow 1.1 tiles lower (main.js touchLift). */
+  const DEVICES = /** @type {const} */ ([
+    ['pc', 1280 / 720, 0],
+    ['portrait', 412 / 915, 1.1],
+  ]);
+  /**
+   * Where every jump of the route lands, in the frame at take-off (NDC), on PC and on an
+   * upright phone: one run of the plan, a camera per screen. Nothing is kept but these.
+   * @param {number} index @param {'kevin'|'charline'} hero
+   * @param {Array<[number, number]>} runs The route, as [input bits, frames] runs.
+   */
+  function jumps(index, hero, runs) {
+    const level = LEVELS[index];
+    const s = createSim(level, hero);
+    const bounds = { w: s.w, h: s.h, sky: level.theme === 'rooftop' ? 4 : 0 };
+    const views = DEVICES.map(([, aspect, lift]) => {
+      const cam = new Camera();
+      cam.snap(s.hero.x, s.hero.y + 3);
+      /** @type {{x: number, y: number, facing: number, peek: number, drop: number | null, ceiling: {x: number, y: number} | null, pads: number}} */
+      const follow = { x: 0, y: 0, facing: 0, peek: 0, drop: null, ceiling: null, pads: lift };
+      return {
+        aspect,
+        lift,
+        cam,
+        follow,
+        m: new Float32Array(16),
+        /** @type {Array<[number, number]>} */
+        out: [],
       };
-      const { viewProj } = cam.update(1 / 60, aspect, focus, bounds);
-      if (s.events.some((e) => e.type === 'jump')) open = { f, m: Float32Array.from(viewProj) };
-      else if (open && (h.state === 'ground' || h.state === 'hang') && f > open.f + 3) {
-        const x = h.x + HERO.w / 2;
-        out.push([ndcX(open.m, x, h.y + 0.2), ndcY(open.m, x, h.y + 0.2)]);
-        open = null;
-      }
     });
-    return out;
+    let f = -1;
+    let open = -1;
+    for (const [bits, n] of runs)
+      for (let k = 0; k < n; k++) {
+        f++;
+        step(s, INPUTS[bits]);
+        const h = s.hero;
+        const jumped = s.events.some((e) => e.type === 'jump');
+        const landed = open >= 0 && (h.state === 'ground' || h.state === 'hang') && f > open + 3;
+        const drop = dropAhead(s);
+        const ceiling = ceilingThreat(s);
+        for (const v of views) {
+          // As main.js: the fight framing in a boss arena, else the follow camera's focus.
+          const fight = fightFocus(s, v.lift, v.aspect);
+          const focus = fight ?? v.follow;
+          if (!fight) {
+            v.follow.x = h.x + HERO.w / 2;
+            v.follow.y = h.y - v.lift;
+            v.follow.facing = h.facing;
+            v.follow.peek = h.peek ?? 0;
+            v.follow.drop = drop;
+            v.follow.ceiling = ceiling;
+          }
+          const { viewProj } = v.cam.update(1 / 60, v.aspect, focus, bounds);
+          if (jumped) v.m.set(viewProj);
+          else if (landed) {
+            const x = h.x + HERO.w / 2;
+            v.out.push([ndcX(v.m, x, h.y + 0.2), ndcY(v.m, x, h.y + 0.2)]);
+          }
+        }
+        if (jumped) open = f;
+        else if (landed) open = -1;
+      }
+    return { won: s.won, pc: views[0].out, portrait: views[1].out };
+  }
+  /**
+   * A hero's jumps on a stage: along the kept route, or the solver's when that one no
+   * longer wins (or NAO_ROUTES=1).
+   * @param {number} index @param {'kevin'|'charline'} hero
+   */
+  function heroJumps(index, hero) {
+    const key = `${LEVELS[index].id} ${hero}`;
+    if (!process.env.NAO_ROUTES && ROUTES[key]) {
+      const kept = jumps(index, hero, runsOf(ROUTES[key]));
+      if (kept.won) return kept;
+      console.warn(`${key}: the kept route no longer wins; refresh tests/camera-routes.json`);
+    }
+    const runs = solved(index, hero);
+    fresh.set(key, runs);
+    const again = jumps(index, hero, runs);
+    expect(again.won, `${key}: the solver's route wins`).toBe(true);
+    return again;
+  }
+  /** @type {Map<number, Record<'kevin'|'charline', {pc: Array<[number, number]>, portrait: Array<[number, number]>}>>} */
+  const done = new Map();
+  /** Both heroes' jumps for a stage, computed once for its three tests. @param {number} index */
+  function stageJumps(index) {
+    let r = done.get(index);
+    if (!r) {
+      r = { kevin: heroJumps(index, 'kevin'), charline: heroJumps(index, 'charline') };
+      done.set(index, r);
+    }
+    return r;
   }
   const blind = (/** @type {Array<[number, number]>} */ js, edge = 1.05) =>
     js.filter(([x, y]) => Math.abs(x) > edge || Math.abs(y) > edge).length;
 
-  it('shows where every jump of the solver’s route lands before take-off', () => {
-    for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
-      const pc = jumps(hero, 'pc');
-      expect(pc.length, hero).toBeGreaterThan(30);
-      expect(blind(pc, 1.15), `${hero} pc`).toBe(0);
-    }
-    const k = jumps('kevin', 'portrait');
-    expect(blind(k) / k.length, 'kevin portrait').toBeLessThanOrEqual(0.1);
-  }, 300000);
+  /**
+   * Still open (GP-5), measured at the commit of the test (blind jumps / jumps). PC: a
+   * landing beyond 1.15. Upright phone: more than 10 % beyond 1.05; the view is 4.7 tiles
+   * wide and the hero's back stays 15 % in from the edge (AV-22), so about 3.7 tiles show
+   * ahead of a runner: longer jumps land out of the frame unless the view widens, which
+   * RA-8 forbids. Every blind one is out across, none above or below.
+   * @type {Record<string, {pc?: string, kevin?: string, charline?: string}>}
+   */
+  const OPEN = {
+    parking: { charline: '19/44, 43 %' },
+    lcp7: { kevin: '7/69, 10.1 %', charline: '23/44, 52 %' },
+    ts: { kevin: '23/227, 10.1 %', charline: '26/182, 14 %' },
+    copil: { kevin: '12/62, 19 %', charline: '24/47, 51 %' },
+    rooftop: { pc: 'Kévin 1/150, Charline 2/148', kevin: '25/150, 17 %', charline: '41/148, 28 %' },
+    intercontrat: { kevin: '11/61, 18 %', charline: '22/38, 58 %' },
+    pause: { charline: '23/49, 47 %' },
+    seminaire: { pc: 'Charline 1/47', charline: '32/47, 68 %' },
+  };
 
-  // Charline's running jumps carry 5 to 7 tiles: more than the 4.7-tile-wide upright view
-  // can show ahead with her in it, unless the view widens (RA-8 forbids it). Open (GP-5).
-  it.fails(
-    'shows where Charline’s jumps land before take-off on an upright phone',
-    () => {
-      const c = jumps('charline', 'portrait');
-      expect(blind(c) / c.length).toBeLessThanOrEqual(0.1);
-    },
-    300000,
-  );
+  LEVELS.forEach((level, index) => {
+    const open = OPEN[level.id] ?? {};
+    const time = level.theme === 'rooftop' || level.boss ? 1_200_000 : 300_000;
+    describe(level.id, () => {
+      (open.pc ? it.fails : it)(
+        `shows where every jump of the solver’s route lands before take-off${open.pc ? ` (open: ${open.pc})` : ''}`,
+        () => {
+          for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
+            const { pc } = stageJumps(index)[hero];
+            expect(pc.length, hero).toBeGreaterThan(30);
+            expect(blind(pc, 1.15), `${hero} pc`).toBe(0);
+          }
+        },
+        time,
+      );
+      for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
+        const was = open[hero];
+        (was ? it.fails : it)(
+          `shows where ${hero === 'kevin' ? 'Kévin' : 'Charline'}’s jumps land before take-off on an upright phone${was ? ` (open: ${was})` : ''}`,
+          () => {
+            const js = stageJumps(index)[hero].portrait;
+            expect(blind(js) / js.length).toBeLessThanOrEqual(0.1);
+          },
+          time,
+        );
+      }
+    });
+  });
 });

@@ -59,16 +59,21 @@ export { DT, HERO, HERO_STATS, TILE, dropAhead, tileAt };
  * @typedef {import('./world.js').HeroId} HeroId
  */
 
-const MAX_FALL = 22;
+export const MAX_FALL = 22;
 /** Grace after running off an edge during which a jump still counts. */
 const COYOTE = 0.1;
 /** A jump pressed this early before landing (or grabbing) is kept. */
 const BUFFER = 0.13;
 /** Clipping a ledge by less than this with the feet steps onto it. */
-const LIP = 0.25;
+export const LIP = 0.25;
+/**
+ * GP-9: a deck this far above the feet, met from the side while walking (or in coyote time),
+ * is stepped onto: near the rest it docks at, it still reads as level with the ledge.
+ */
+const DECK_STEP = 0.5;
 /** Turning around on the ground bites harder than speeding up (full reverse in ≤ 0.20 s). */
 const SKID = 2.6;
-const HURT_FALL = 6.5;
+export const HURT_FALL = 6.5;
 /** Seconds the hero stays down after a death: the fall onto the back reads, then straight back. */
 const DEATH_PAUSE = 0.85;
 /** After a trapdoor gives way, the hero still reads as standing for a frame or two. */
@@ -76,8 +81,8 @@ const TRAP_GRACE = 0.1;
 /** Shortest hang before a held up or jump pulls the hero up (the grab still reads). */
 const HANG_MIN = 0.04;
 /** Apex hang: near the top of a held jump, gravity eases off for a beat of control. */
-const APEX_BAND = 1.6;
-const APEX_GRAVITY = 0.55;
+export const APEX_BAND = 1.6;
+export const APEX_GRAVITY = 0.55;
 /** Holding up or down this long, standing still, makes the camera look that way. */
 export const PEEK_DELAY = 0.45;
 // « Sans filet »: periodic traps and fuses run HARDCORE_TRAPS× faster (defined in traps.js).
@@ -551,6 +556,7 @@ export function step(s, input) {
   hero.vy = Math.max(-MAX_FALL, hero.vy - g * DT);
 
   // Move X.
+  const x0 = hero.x;
   const nx = hero.x + hero.vx * DT;
   const lip = Math.ceil(hero.y) - hero.y;
   if (!blocked(s, nx, hero.y, HERO.w, HERO.h)) {
@@ -586,13 +592,18 @@ export function step(s, input) {
       hero.state = 'ground';
     }
   } else if (hero.vy <= 0) {
+    const walking = hero.state === 'ground' || hero.coyote > 0;
     for (const l of s.things) {
       if (l.kind !== 'lift') continue;
+      const lw = l.w ?? 2;
+      // Walked onto from the side this step (never a deck rising or sinking past the feet
+      // of a hero already over it): a deck a little above the feet is stepped onto.
+      const sideways = walking && (x0 + HERO.w <= l.x + 0.05 || x0 >= l.x + lw - 0.05);
       if (
         hero.x + HERO.w > l.x + 0.05 &&
-        hero.x < l.x + (l.w ?? 2) - 0.05 &&
+        hero.x < l.x + lw - 0.05 &&
         // The lift moves after the hero: a deck that rose past the feet this step still catches them.
-        hero.y >= l.y - Math.max(0, l.dy ?? 0) - 0.02 &&
+        hero.y >= l.y - Math.max(0, l.dy ?? 0) - (sideways ? DECK_STEP : 0.02) &&
         ny <= l.y &&
         // Never caught into a wall (a foot over the deck beside a rack).
         !blocked(s, hero.x, l.y, HERO.w, HERO.h)

@@ -137,6 +137,10 @@ export const progress = (s) =>
     .join('') +
   `/${s.onLift ? liftKey(s.onLift) : '-'}`;
 
+/** Longest wait for the lifts to come back in phase at a point of the path (frames: 25 s, the
+ * Intercontrat's 4.5 s and 5.5 s lifts meet again in phase only after tens of seconds). */
+const PHASE_WAIT = 25 * 60;
+
 /** Lifts within this many tiles of the hero have to be in phase. */
 const LIFT_NEAR = 7;
 
@@ -351,6 +355,42 @@ export function bot(s, o = {}) {
       },
     });
   };
+  /**
+   * Point `j`'s spot reached with a cheap search that leaves its lifts aside, then a wait
+   * there until they come back to the phase the plan met them in (they run in cycles): a
+   * search for spot and phase together costs its whole budget when the phase is far off
+   * (the Intercontrat's lifts over cables with GP-9, the whole run's budget in three tries).
+   * False (nothing played) when the spot is out of reach or no wait gets the phase.
+   * @param {number} j
+   */
+  const waitFor = (j) => {
+    const w = points[j];
+    /** @param {Sim} t */
+    const there = (t) =>
+      Math.abs(t.hero.x - w.x) < 0.5 &&
+      Math.abs(t.hero.y - w.y) < 0.5 &&
+      t.hero.state === w.state &&
+      progress(t) === w.progress;
+    const found = search({
+      maxNodes: Math.ceil(repairNodes / 8),
+      goal: { x: w.x, y: w.y, done: there },
+    });
+    if (!found?.won) return false;
+    const t = structuredClone(s);
+    for (const i of found.inputs) step(t, i);
+    for (let k = 0; k <= PHASE_WAIT; k++) {
+      if (k) step(t, IDLE);
+      if (!there(t)) return false;
+      if (!inPhase(t, w.lifts, 0.5)) continue;
+      repairs++;
+      for (const r of runsOf(found.inputs)) play(r.n, r.input);
+      play(k, IDLE);
+      if (s.hero.state !== 'dead') next = j + 1;
+      return true;
+    }
+    return false;
+  };
+
   /** Back onto the path a few runs further on, with a short search. */
   const repair = () => {
     // A duel only moves on with the fight itself: a full plan is the only way back.
@@ -365,6 +405,8 @@ export function bot(s, o = {}) {
       if (j <= tried) continue;
       tried = j;
       const timed = points[j].lifts.length > 0;
+      // By lifts: first to the point's spot, then wait there for their phase (no search).
+      if (timed && waitFor(j)) return true;
       const found = toPoint(j, timed ? Math.ceil(repairNodes / 4) : repairNodes);
       if (!found) return false;
       // A timed point out of reach: a whole new plan is cheaper than the points beyond.
