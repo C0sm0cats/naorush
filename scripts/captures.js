@@ -358,6 +358,37 @@ for (const deviceId of deviceIds) {
     }
     return false;
   };
+  /**
+   * Waits (30 s at most) until the camera rests: two frames apart, however slow the frames
+   * come. On a slow machine it trails its target for seconds after the hero or the
+   * focus has settled, and the index then disagreed with the image (ST-3 in the rooms;
+   * ST-9 on the HUD screen and a director's entry: « héros HORS CHAMP » on a hero in view).
+   * @param {number} [timeout]
+   */
+  const cameraRest = async (timeout = 30000) => {
+    /** @type {number[] | null} */
+    let was = null;
+    for (let end = Date.now() + timeout; Date.now() < end;) {
+      const now = await page.evaluate(
+        () =>
+          /** @type {Promise<number[]>} */ (
+            new Promise((done) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  const c = /** @type {any} */ (globalThis).__nao.camera;
+                  done([c.x, c.y, c.dist]);
+                }),
+              ),
+            )
+          ),
+      );
+      if (was && now.every((v, i) => Math.abs(v - /** @type {number[]} */ (was)[i]) < 0.01))
+        return true;
+      was = now;
+      await wait(200);
+    }
+    return false;
+  };
   /** @param {number} x @param {number} y @param {number} [facing] */
   const teleport = (x, y, facing = 1) =>
     nao(`n.sim.assist = true;
@@ -519,7 +550,10 @@ for (const deviceId of deviceIds) {
       await screenShot(
         'hud',
         'HUD en jeu (bulles et astuces visibles)',
-        () => settle(20000),
+        async () => {
+          await settle(20000);
+          await cameraRest();
+        },
         () => describeScene(s),
       );
       await page.evaluate(() => {
@@ -577,28 +611,7 @@ for (const deviceId of deviceIds) {
             // The camera still moves under the hold: wait until it rests (on a slow
             // machine it trails the hero for seconds, and the index then disagreed with
             // the image).
-            /** @type {number[] | null} */
-            let was = null;
-            for (let end = Date.now() + 30000; Date.now() < end;) {
-              // Two frames apart, however slow the frames come.
-              const now = await page.evaluate(
-                () =>
-                  /** @type {Promise<number[]>} */ (
-                    new Promise((done) =>
-                      requestAnimationFrame(() =>
-                        requestAnimationFrame(() => {
-                          const c = /** @type {any} */ (globalThis).__nao.camera;
-                          done([c.x, c.y, c.dist]);
-                        }),
-                      ),
-                    )
-                  ),
-              );
-              if (was && now.every((v, i) => Math.abs(v - /** @type {number[]} */ (was)[i]) < 0.01))
-                break;
-              was = now;
-              await wait(200);
-            }
+            await cameraRest();
           },
           async () => `${heroName} · ${await scene()}`,
         );
@@ -716,6 +729,8 @@ for (const deviceId of deviceIds) {
           240000,
         );
         await wait(400);
+        // The intro holds still: the camera ends its glide toward the director (ST-9).
+        await cameraRest(15000);
       });
       await bossShot('2-phase-1', 'phase 1, une attaque', async () => {
         await bossUntil((b) => !CALM.includes(b.state), false, 120000);

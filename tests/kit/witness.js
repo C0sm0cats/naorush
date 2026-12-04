@@ -91,6 +91,22 @@ const TELLS = new Set([
   'kpi',
   'loose',
 ]);
+/**
+ * An intern's states with a tell (they stop and start, a `telegraph`, then rush): in any
+ * other, an intern is a walker like a colleague or a vacuum, its body in plain view its
+ * only warning, owed nothing more (ST-8).
+ */
+const RUSHING = new Set(['notice', 'rush']);
+/**
+ * Thrown things and the event of their throw, at the spot they leave from (traps.js,
+ * enemies.js, boss.js). A thrown thing is followed from its throw, however far from the
+ * hero: the spot it came from is where its source warned.
+ */
+const BIRTHS = /** @type {Record<string, string>} */ ({
+  kpi: 'bossThrow',
+  paper: 'paperShot',
+  invite: 'invite',
+});
 /** Causes that are a spot of the map, not a thing. */
 const TILE_CAUSES = new Set(['cables', 'void', 'fall']);
 
@@ -275,19 +291,41 @@ export function witness(level, o) {
         if (BORN_WARNED.has(kind)) {
           lead = now - r.born;
           warned = lead >= LEAD - 1e-6 || r.born <= 0;
-        } else if (TELLS.has(kind)) {
+        } else if (TELLS.has(kind) && (kind !== 'intern' || RUSHING.has(t.state))) {
           const span = kind === 'zone' ? (t.w ?? 1) / 2 + WARN_NEAR : WARN_NEAR;
           const w = warnedAt(r.bx, r.by + 0.5, span, now);
           const w2 = w > -Infinity ? w : warnedAt(ax, ay, span, now);
           lead = w2 > -Infinity ? now - w2 : null;
           warned = lead !== null && lead >= LEAD - 1e-6;
         }
-      } else
-        for (const id of IDS) {
-          // No thing found (gone without a trace): judged by the hero's own spot.
-          ndc[id] = [NaN, NaN];
-          seen[id] = false;
+      } else {
+        // Thrown and spent within this very step (a projector, a printer or a director at
+        // point-blank range, ST-8): never listed between two steps, but its throw is among
+        // this step's events, where it was born. Judged as a thing just born there.
+        const birth = Object.hasOwn(BIRTHS, kind) ? BIRTHS[kind] : null;
+        let e = null;
+        let dist = 5;
+        for (const ev of s.events) {
+          if (ev.type !== birth) continue;
+          const d = Math.hypot(ev.x - at.x, ev.y - at.y);
+          if (d < dist) [dist, e] = [d, ev];
         }
+        if (e) {
+          at = { x: e.x, y: e.y };
+          for (let d = 0; d < IDS.length; d++) {
+            ndc[IDS[d]] = [...project(mats[d], matAt(lagged), at.x, at.y, p)];
+            seen[IDS[d]] = inFrame(p);
+          }
+          const w = warnedAt(e.x, e.y, WARN_NEAR, now);
+          lead = w > -Infinity ? now - w : null;
+          warned = lead !== null && lead >= LEAD - 1e-6;
+        } else
+          for (const id of IDS) {
+            // No thing found (gone without a trace): judged by the hero's own spot.
+            ndc[id] = [NaN, NaN];
+            seen[id] = false;
+          }
+      }
     }
     const row = /** @type {Witnessed} */ ({
       t: Math.round(now * 100) / 100,
@@ -331,7 +369,12 @@ export function witness(level, o) {
       // Things near the hero: how long each has been in frame without a break.
       nearNext.length = 0;
       for (const t of s.things) {
-        if (Math.abs(t.x - h.x) > NEAR || Math.abs(t.y - h.y) > NEAR) continue;
+        if (Math.abs(t.x - h.x) > NEAR || Math.abs(t.y - h.y) > NEAR) {
+          // A thrown thing keeps the spot of its throw, its source's (ST-8: a sheet first
+          // met mid-flight was judged where it met the hero's surroundings, no tell there).
+          if (Object.hasOwn(BIRTHS, t.kind)) recOf(t, s.time);
+          continue;
+        }
         const r = recOf(t, s.time);
         const [ax, ay] = spotOf(t);
         for (let d = 0; d < IDS.length; d++) {

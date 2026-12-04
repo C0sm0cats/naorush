@@ -201,3 +201,16 @@ export function roomsOf(ref) {
     x1: r * ROOM_W + ROOM_W - 1,
   }));
 }
+
+/**
+ * DF-13: the rooms that are a peak of a death map: above twice the stage's mean and at
+ * one death per run or more, over three runs at least (below that, it is noise). The one
+ * rule of `node scripts/kit.js deaths` (◆) and of its test (RV-15).
+ * @param {number[]} deaths Deaths in each room, all runs together. @param {number} runs
+ * @returns {number[]}
+ */
+export function peakRooms(deaths, runs) {
+  if (runs < 3) return [];
+  const mean = deaths.reduce((a, b) => a + b, 0) / deaths.length;
+  return deaths.flatMap((d, room) => (d > 2 * mean && d / runs >= 1 ? [room] : []));
+}

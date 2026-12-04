@@ -17,8 +17,10 @@ import { IDLE, journal, roomOf } from './index.js';
  * total search (`searchBudget`) are bounded, so no run goes on for ever.
  *
  * @typedef {import('../../src/game/sim.js').Sim} Sim
+ * @typedef {import('../../src/game/sim.js').Thing} Thing
  * @typedef {import('../../src/game/sim.js').Input} Input
  * @typedef {import('./index.js').LogEntry} LogEntry
+ * @typedef {import('./witness.js').Witnessed} Witnessed
  *
  * @typedef {Object} BotOptions
  * @property {number} [seed] Random seed (default 1).
@@ -50,6 +52,10 @@ import { IDLE, journal, roomOf } from './index.js';
  *   no search starts past it and the run stops with the status `time`. It makes a run
  *   depend on the machine; the budgets above are what keep runs reproducible.
  * @property {Input[]} [plan] A known winning input list from this start (skips the first search).
+ * @property {Sim} [restart] A stretch's start (DF-11): after a death whose badge lies two
+ *   rooms or more before it, the run goes on from there again (with its deaths and game time so
+ *   far) rather than from the badge, rooms behind, where a stretch's budget never finds the
+ *   way back (ST-7: the roof's Héliport, badge 66 tiles back, `stuck` every run).
  * @property {(s: Sim) => void} [onStep] Called after every step of the run (the witness of
  *   `./witness.js` follows the run with it); the searches' own steps are not reported.
  * @property {{x: number, y: number, done: (s: Sim) => boolean}} [goal] A stretch of the
@@ -109,8 +115,18 @@ export function runsOf(inputs) {
 const STATEFUL = new Set(['crate', 'switch']);
 
 /**
+ * A lift's name that outlives its place in `s.things` (QA-9): things come and go there
+ * (a duel's beams, slides and racks), so an index taken at one point of the plan may name
+ * another thing, or nothing, later on. Lifts only move up and down: their column, home
+ * height and variant name them.
+ * @param {Thing} t
+ */
+export const liftKey = (t) => `${t.x},${t.y0 ?? t.y},${t.variant ?? ''}`;
+
+/**
  * What has to match for two moments to be on the same stretch of the path: the stage's
- * locks, the crates and switches, and the lift the hero rides (by index, -1 for none).
+ * locks, the crates and switches, and the lift the hero rides (by {@link liftKey}, `-`
+ * for none).
  * @param {Sim} s
  */
 export const progress = (s) =>
@@ -119,31 +135,33 @@ export const progress = (s) =>
     .filter((t) => STATEFUL.has(t.kind))
     .map((t) => (t.alive ? t.state[0] : 'x'))
     .join('') +
-  `/${s.onLift ? s.things.indexOf(s.onLift) : -1}`;
+  `/${s.onLift ? liftKey(s.onLift) : '-'}`;
 
 /** Lifts within this many tiles of the hero have to be in phase. */
 const LIFT_NEAR = 7;
 
 /**
- * Heights and directions of the lifts near the hero (`[]` without any).
+ * Heights and directions of the lifts near the hero (`[]` without any), each by its
+ * {@link liftKey}.
  * @param {Sim} s
- * @returns {Array<{i: number, y: number, up: boolean}>}
+ * @returns {Array<{key: string, y: number, up: boolean}>}
  */
-const liftsNear = (s) =>
-  s.things.flatMap((t, i) =>
-    t.kind === 'lift' && Math.abs(t.x - s.hero.x) < LIFT_NEAR
-      ? [{ i, y: t.y, up: (t.dy ?? 0) >= 0 }]
+export const liftsNear = (s) =>
+  s.things.flatMap((t) =>
+    t.kind === 'lift' && t.alive && Math.abs(t.x - s.hero.x) < LIFT_NEAR
+      ? [{ key: liftKey(t), y: t.y, up: (t.dy ?? 0) >= 0 }]
       : [],
   );
 
 /**
  * Whether the lifts near a point of the path stand where they stood then, within `tol`.
+ * A lift gone since (a duel's riser taken away) is out of phase (QA-9).
  * @param {Sim} s @param {ReturnType<typeof liftsNear>} want @param {number} tol
  */
-const inPhase = (s, want, tol) =>
+export const inPhase = (s, want, tol) =>
   want.every((l) => {
-    const t = s.things[l.i];
-    return Math.abs(t.y - l.y) < tol && (t.dy ?? 0) >= 0 === l.up;
+    const t = s.things.find((k) => k.kind === 'lift' && k.alive && liftKey(k) === l.key);
+    return t !== undefined && Math.abs(t.y - l.y) < tol && (t.dy ?? 0) >= 0 === l.up;
   });
 
 /**
@@ -205,6 +223,9 @@ export function bot(s, o = {}) {
   let replans = 0;
   let explored = 0;
   let duelExplored = 0;
+  /** Returns to a stretch's start (`restart`), and the game time they cost. */
+  let restarts = 0;
+  let spent = 0;
   /** In a fight that is not won yet: the plan can only be patched by a new one. */
   const duel = () => s.bossActive && !s.bossDone;
   const bossThing = s.things.find((t) => t.kind === 'boss');
@@ -447,6 +468,24 @@ export function bot(s, o = {}) {
         status = 'loop';
         break;
       }
+      // A stretch's badge two rooms behind or more: back at the stretch's start (ST-7), its
+      // plan anew (a badge in the room before is within a stretch's reach, and its way
+      // back changes the timing that keeps failing: the roof's Terrasse haute).
+      // (`n` still counts the deaths at that spot: the run cannot loop there for ever.)
+      const back = o.restart;
+      if (back && roomOf(s.hero.x) < roomOf(back.hero.x) - 1) {
+        if (++restarts > maxRetries) {
+          status = 'loop';
+          break;
+        }
+        spent += s.time - back.time;
+        Object.assign(s, structuredClone(back), { deaths: s.deaths });
+        log.note(s);
+        [runs, points, next] = [first.runs, first.points, 0];
+        // Then as after any death: past two at the same spot, a new way past it.
+        if (!recover(n, at)) break;
+        continue;
+      }
       // From a badge before the arena, back to where the first plan enters it.
       if (lost && nearest() < 0 && rejoin()) continue;
       if (!recover(n, at)) break;
@@ -504,7 +543,7 @@ export function bot(s, o = {}) {
   return {
     won: won(),
     status,
-    time: s.time,
+    time: s.time + spent,
     deaths: s.deaths,
     repairs,
     replans,
@@ -557,4 +596,75 @@ export function slicePlan(start, inputs) {
         : { x: s.hero.x, y: s.hero.y, done: (/** @type {Sim} */ t) => t.won },
     };
   });
+}
+
+/**
+ * @typedef {Object} SliceOptions Options of {@link playSlices}: the bot's own (its
+ *   `maxNodes` a stretch's budget), plus:
+ * @property {number} [sliceTime] Game time of a stretch (s, default 120), or twice the
+ *   plan's own time there when longer (a duel alone lasts longer: QA-9).
+ * @property {() => {onStep: (s: Sim) => void, deaths: Witnessed[]}} [watch] A fresh witness
+ *   for each stretch (`tests/kit/witness.js`); its deaths are gathered in `seen`.
+ * @property {(sl: Slice, r: BotRun, deaths: number, ms: number) => void} [report] Called
+ *   after each stretch (the command line's `--progress`).
+ */
+
+/**
+ * One run of a stage played room by room (DF-11): the bot on each stretch of
+ * {@link slicePlan}, from where the plan enters its room, its searches reaching the next
+ * room only; the run is the sum of its stretches. A run caught by the `deadline` between
+ * two stretches is not won (RV-16): it ends as `time`, in the room it did not play, like a
+ * stretch caught inside.
+ * @param {Slice[]} slices @param {BotOptions & SliceOptions} [o] `seed`: the first
+ *   stretch's seed less its room (each stretch draws `seed + room`).
+ * @returns {{run: BotRun, seen: Witnessed[]}}
+ */
+export function playSlices(slices, o = {}) {
+  const { sliceTime = 120, watch, report, seed = 1, deadline = Infinity, ...base } = o;
+  /** @type {BotRun} */
+  const run = {
+    won: true,
+    status: 'won',
+    time: 0,
+    deaths: 0,
+    repairs: 0,
+    replans: 0,
+    explored: 0,
+    log: [],
+  };
+  /** @type {Witnessed[]} */
+  const seen = [];
+  for (const sl of slices) {
+    if (performance.now() > deadline) {
+      const h = sl.start.hero;
+      run.log.push({ type: 'time', t: sl.start.time, room: sl.room, x: h.x, y: h.y });
+      if (run.won) Object.assign(run, { won: false, status: 'time' });
+      break;
+    }
+    const w = watch?.();
+    const s = structuredClone(sl.start);
+    const t0 = s.time;
+    const d0 = s.deaths;
+    const t1 = performance.now();
+    const r = bot(s, {
+      ...base,
+      deadline,
+      seed: seed + sl.room,
+      maxTime: Math.max(sliceTime, (2 * sl.inputs.length) / 60),
+      plan: sl.inputs,
+      goal: sl.goal,
+      restart: sl.start,
+      onStep: w?.onStep,
+    });
+    run.time += r.time - t0;
+    run.deaths += r.deaths - d0;
+    run.repairs += r.repairs;
+    run.replans += r.replans;
+    run.explored += r.explored;
+    run.log.push(...r.log);
+    if (!r.won && run.won) Object.assign(run, { won: false, status: r.status });
+    if (w) seen.push(...w.deaths);
+    report?.(sl, r, r.deaths - d0, performance.now() - t1);
+  }
+  return { run, seen };
 }

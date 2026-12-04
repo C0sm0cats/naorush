@@ -1,14 +1,17 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { devLink, installDevLinks, parseDevLink, spotIn } from '../src/app/devlinks.js';
 import { LEVELS, ROOM_W } from '../src/data/levels/index.js';
 import { PATTERNS } from '../src/game/boss.js';
 import { step } from '../src/game/sim.js';
+import { hurt } from '../src/game/world.js';
 import { solve } from '../src/game/solver.js';
-import { bot, rng, runsOf, slicePlan } from './kit/bot.js';
+import { bot, inPhase, liftsNear, playSlices, rng, runsOf, slicePlan } from './kit/bot.js';
 import {
   deathsByRoom,
   journal,
   loadStage,
+  peakRooms,
   placeAt,
   play,
   restore,
@@ -267,6 +270,159 @@ describe('targeting kit (IN-0)', () => {
     const late = bot(s, { seed: 1, goal, maxTime: 1, maxNodes: 20000 });
     expect(late).toMatchObject({ won: false, status: 'time' });
     expect(late.log.at(-1)?.type).toBe('time');
+  });
+
+  it('keeps its lifts by name when things come and go (QA-9, Julien’s arena)', () => {
+    // In Julien's arena, beams, slides and racks come and go in `s.things`: a lift kept by
+    // its index in a point of the plan named nothing any more, and `deaths --slice` died
+    // there on T&S (`Cannot read properties of undefined (reading 'y')`). Here a lift by
+    // the path, and a thing listed before it taken away in the middle of the run.
+    const def = room(24, [['a', 18, 8]], { lifts: [{ x: 10, y: 3, top: 6 }] });
+    const right = input({ right: true });
+    const plan = [
+      ...Array.from({ length: 30 }, () => right),
+      IDLE,
+      ...Array.from({ length: 60 }, () => right),
+      IDLE,
+    ];
+    const s = sim(def);
+    const lift = s.things.find((t) => t.kind === 'lift');
+    const goal = {
+      x: 7,
+      y: 3,
+      done: (/** @type {import('../src/game/sim.js').Sim} */ t) => t.hero.x >= 7,
+    };
+    let frame = 0;
+    const run = bot(s, {
+      plan,
+      goal,
+      reaction: 0,
+      jitter: 0,
+      onStep: (t) => {
+        if (++frame === 5) t.things = t.things.filter((k) => k.kind !== 'ammo');
+      },
+    });
+    expect(lift && s.things.includes(lift)).toBe(true);
+    expect(run).toMatchObject({ won: true, deaths: 0, repairs: 0, replans: 0 });
+    // A lift taken away (a riser after the duel) is out of phase, not a crash.
+    const at = liftsNear(s);
+    expect(at).toHaveLength(1);
+    expect(inPhase(s, at, 0.5)).toBe(true);
+    s.things = s.things.filter((k) => k.kind !== 'lift');
+    expect(inPhase(s, at, 0.5)).toBe(false);
+  });
+
+  it('plays T&S room by room through Julien’s arena, as deaths --slice does (QA-9, Kévin, seed 1)', () => {
+    // The stretch that crashed: `kit.js deaths --stage=2 --runs=1 --slice`, Kévin, seed 1,
+    // rooms 0–8 won, then the arena. ≈ 90 s (the plan ≈ 25 s, the duel ≈ 45 s).
+    const stage = stageOf('ts').index;
+    const plan = solve(loadStage(stage, 'kevin'), { maxNodes: 500000 });
+    expect(plan.won).toBe(true);
+    const slices = slicePlan(loadStage(stage, 'kevin'), plan.inputs);
+    const arena = Math.floor(
+      /** @type {{arena: number[]}} */ (LEVELS[stage].boss).arena[0] / ROOM_W,
+    );
+    const { run } = playSlices(
+      slices.filter((sl) => sl.room >= arena - 1),
+      {
+        seed: 1,
+        reaction: 0.12,
+        jitter: 2,
+        maxNodes: 60000,
+        searchBudget: 150000,
+        maxRetries: 8,
+      },
+    );
+    expect(run.status).toBe('won');
+  }, 300_000);
+
+  it('goes on from a stretch’s start after a death with the badge rooms behind (ST-7)', () => {
+    // The roof's Héliport: a fall at x 183 sent the hero back to the badge at x 117, four
+    // rooms behind, where a stretch's budget never found the way (`stuck` every run).
+    const def = room(60);
+    const right = input({ right: true });
+    const start = sim(def);
+    while (start.hero.x < 44) step(start, right);
+    const goal = {
+      x: 50,
+      y: 3,
+      done: (/** @type {import('../src/game/sim.js').Sim} */ t) => t.hero.x >= 50,
+    };
+    const plan = Array.from({ length: 120 }, () => right);
+    const o = { plan, goal, reaction: 0, jitter: 0, maxNodes: 50, searchBudget: 50, maxTime: 30 };
+    /** A blow that kills, a few steps into the stretch (once). */
+    const doom = () => {
+      let frame = 0;
+      return (/** @type {import('../src/game/sim.js').Sim} */ t) => {
+        if (++frame === 5) {
+          t.hero.hearts = 1;
+          hurt(t, t.hero, 'drawer');
+        }
+      };
+    };
+    // Back at the badge (x ≈ 2, two rooms behind): out of a stretch's reach.
+    const lost = bot(structuredClone(start), { ...o, onStep: doom() });
+    expect(lost.won).toBe(false);
+    // From the stretch's start again: won, the death counted.
+    const s = structuredClone(start);
+    const run = bot(s, { ...o, restart: start, onStep: doom() });
+    expect(run).toMatchObject({ won: true, deaths: 1 });
+  });
+
+  it('does not count a sliced run cut by the wall clock as won (RV-16)', () => {
+    // Two stretches of a plain room, each a few steps to the right: the deadline falls
+    // while the first one reports, so the second is never played.
+    const def = room(40);
+    const start = sim(def);
+    const right = input({ right: true });
+    /** @type {import('./kit/bot.js').Slice[]} */
+    const slices = [];
+    for (const [room0, x] of /** @type {const} */ ([
+      [0, 5],
+      [1, 9],
+    ])) {
+      const s = structuredClone(start);
+      while (s.hero.x < x - 4) step(s, right);
+      slices.push({
+        room: room0,
+        start: s,
+        inputs: Array.from({ length: 60 }, () => right),
+        goal: { x, y: 3, done: (t) => t.hero.x >= x },
+      });
+    }
+    const whole = playSlices(slices, { seed: 1, reaction: 0, jitter: 0 });
+    expect(whole.run).toMatchObject({ won: true, status: 'won', deaths: 0 });
+    const deadline = performance.now() + 400;
+    const played = /** @type {number[]} */ ([]);
+    const cut = playSlices(slices, {
+      seed: 1,
+      reaction: 0,
+      jitter: 0,
+      deadline,
+      report: (sl, r) => {
+        played.push(sl.room);
+        expect(r.won).toBe(true);
+        while (performance.now() <= deadline);
+      },
+    });
+    expect(played).toEqual([0]);
+    expect(cut.run).toMatchObject({ won: false, status: 'time' });
+    expect(cut.run.log.at(-1)).toMatchObject({ type: 'time', room: 1 });
+  });
+
+  it('marks death peaks with the shared peakRooms rule (DF-13, RV-15)', () => {
+    // LCP7 for Charline at the 12th round: 4 deaths in 3 runs, no room at one a run.
+    expect(peakRooms([0, 1, 0, 2, 0, 0, 1, 0, 0, 0, 0, 0], 3)).toEqual([]);
+    // Two runs prove nothing; three do.
+    expect(peakRooms([0, 30, 0, 1, 0, 0, 0, 0, 0, 0], 2)).toEqual([]);
+    expect(peakRooms([0, 30, 0, 1, 0, 0, 0, 0, 0, 0], 3)).toEqual([1]);
+    expect(peakRooms([0, 0, 0, 0, 0, 2, 0, 0, 0, 0], 4)).toEqual([]);
+    expect(peakRooms([3, 3, 3, 4, 3], 3)).toEqual([]);
+    // The command line's ◆ is this rule, not a copy of it.
+    const kit = readFileSync(new URL('../scripts/kit.js', import.meta.url), 'utf8');
+    expect(kit).toMatch(/import \{[^}]*\bpeakRooms\b[^}]*\} from '\.\.\/tests\/kit\/index\.js'/);
+    expect(kit).toContain('peakRooms(');
+    expect(kit).not.toMatch(/2 \* mean/);
   });
 
   it('replans a duel from its middle with the boss stages’ budget (QA-9, Julien phase 2)', () => {

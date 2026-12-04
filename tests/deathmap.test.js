@@ -98,6 +98,40 @@ describe('death witness (ST-4, IN-16)', () => {
     expect(d.warned).toBe(/** @type {number} */ (d.lead) >= LEAD - 1e-6);
   });
 
+  it('counts a walking intern in frame as seen and warned, finds a KPI slide gone on impact', () => {
+    /** @param {import('../src/game/world.js').LevelDef} def @param {(s: import('../src/game/sim.js').Sim) => import('../src/game/sim.js').Input} drive */
+    const deathIn = (def, drive) => {
+      const s = sim(def);
+      s.hero.hearts = 1;
+      const w = witness(levelOf(def), { stage: 0 });
+      for (let i = 0; i < 900 && s.hero.state !== 'dead'; i++) {
+        step(s, drive(s));
+        w.onStep(s);
+      }
+      expect(w.deaths).toHaveLength(1);
+      return { s, d: w.deaths[0] };
+    };
+    // Walking into the back of an intern who walks the same way: never a rush, never a
+    // tell; their body in plain view is the warning (COPIL Salle de crise, Loges ×4 each).
+    const walker = deathIn(room(24, [['i', 6, 3]]), () => input({ right: true }));
+    expect(walker.s.things.find((t) => t.kind === 'intern')?.state).toBe('walk');
+    expect(walker.d).toMatchObject({
+      cause: 'intern',
+      seen: { pc: true, portrait: true },
+      warned: null,
+      ok: true,
+    });
+    // Standing against a projector: its slide is thrown and hits within one step, never
+    // listed between two (COPIL Amphi des KPI). Found by its throw, on screen, warned by
+    // the projector's flicker.
+    const slide = deathIn(room(16, [['J', 9, 3]]), (s) => input({ right: s.hero.x < 8 }));
+    expect(slide.d.cause).toBe('kpi');
+    expect(Number.isFinite(slide.d.ndc.pc[0])).toBe(true);
+    expect(slide.d.at.x).toBeGreaterThan(9);
+    expect(slide.d).toMatchObject({ seen: { pc: true, portrait: true }, warned: true, ok: true });
+    expect(/** @type {number} */ (slide.d.lead)).toBeGreaterThanOrEqual(LEAD);
+  });
+
   it('follows a bot run on the parking: one row per death, both screens, a link', () => {
     // A stretch of the parking (rooms 4 to 6, cable pits included), a few seconds.
     const { index, level } = stageOf('parking');

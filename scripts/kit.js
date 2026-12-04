@@ -30,12 +30,13 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bot, slicePlan } from '../tests/kit/bot.js';
+import { bot, playSlices, slicePlan } from '../tests/kit/bot.js';
 import { witness } from '../tests/kit/witness.js';
 import {
   HERO_KEYS,
   deathsByRoom,
   loadStage,
+  peakRooms,
   placeAt,
   roomsOf,
   setBossPhase,
@@ -174,51 +175,24 @@ function playRuns(index, hero, deadline, watch) {
       if (w) seen.push(...w.deaths);
       continue;
     }
-    // Room by room: one run is the sum of its stretches.
-    /** @type {import('../tests/kit/bot.js').BotRun} */
-    const sum = {
-      won: true,
-      status: 'won',
-      time: 0,
-      deaths: 0,
-      repairs: 0,
-      replans: 0,
-      explored: 0,
-      log: [],
-    };
-    for (const sl of slices) {
-      if (performance.now() > deadline) break;
-      const w = watch ? witness(level, { stage: index }) : null;
-      const s = structuredClone(sl.start);
-      const t0 = s.time;
-      const d0 = s.deaths;
-      const t1 = performance.now();
-      const r = bot(s, {
-        ...base,
-        // A stretch's searches reach the next room only: a small budget each.
-        maxNodes: num('slice-nodes', 60000),
-        seed: seed + k * 1000 + sl.room,
-        // At least twice the plan's own time: a duel alone lasts longer than 120 s (QA-9).
-        maxTime: Math.max(num('slice-time', 120), (2 * sl.inputs.length) / 60),
-        plan: sl.inputs,
-        goal: sl.goal,
-        onStep: w?.onStep,
-      });
-      sum.time += r.time - t0;
-      sum.deaths += r.deaths - d0;
-      sum.repairs += r.repairs;
-      sum.replans += r.replans;
-      sum.explored += r.explored;
-      sum.log.push(...r.log);
-      if (!r.won && sum.won) Object.assign(sum, { won: false, status: r.status });
-      if (w) seen.push(...w.deaths);
-      if (opt('progress'))
-        process.stderr.write(
-          `${level.id} ${hero} run ${k + 1} room ${sl.room}: ${r.status}, ` +
-            `${r.deaths - d0} deaths, ${r.explored} nodes, ${Math.round(performance.now() - t1)} ms\n`,
-        );
-    }
-    runs.push(sum);
+    // Room by room: one run is the sum of its stretches (cut by the deadline: `time`, RV-16).
+    const sliced = playSlices(slices, {
+      ...base,
+      // A stretch's searches reach the next room only: a small budget each.
+      maxNodes: num('slice-nodes', 60000),
+      seed: seed + k * 1000,
+      sliceTime: num('slice-time', 120),
+      watch: watch ? () => witness(level, { stage: index }) : undefined,
+      report: opt('progress')
+        ? (sl, r, deaths, ms) =>
+            process.stderr.write(
+              `${level.id} ${hero} run ${k + 1} room ${sl.room}: ${r.status}, ` +
+                `${deaths} deaths, ${r.explored} nodes, ${Math.round(ms)} ms\n`,
+            )
+        : undefined,
+    });
+    runs.push(sliced.run);
+    seen.push(...sliced.seen);
   }
   return { runs, seen, cached: plan.cached };
 }
@@ -283,6 +257,13 @@ const commands = {
       const total = [...byRoom.values()].reduce((n, r) => n + r.deaths, 0);
       const mean = total / level.rooms.length;
       const per = Math.max(1, played);
+      // A peak (◆, DF-13): the kit's one rule, the one its test checks (RV-15).
+      const peaks = new Set(
+        peakRooms(
+          level.rooms.map((_, room) => byRoom.get(room)?.deaths ?? 0),
+          played,
+        ),
+      );
       /** @type {Array<Record<string, unknown>>} */
       const rows = level.rooms.map((name, room) => {
         const r = byRoom.get(room) ?? { deaths: 0, causes: {} };
@@ -293,9 +274,7 @@ const commands = {
           perRun: Math.round((r.deaths / per) * 100) / 100,
           vsMean: mean ? Math.round((r.deaths / mean) * 10) / 10 : 0,
           causes: r.causes,
-          // A peak (DF-13, as `peakRooms` of tests/level.test.js): over twice the mean and
-          // at least a death a run, on three runs or more.
-          peak: played >= 3 && r.deaths > 2 * mean && r.deaths / per >= 1,
+          peak: peaks.has(room),
           ...(watch
             ? { unwitnessed: set.seen.filter((w) => w.room === room && !w.ok).length }
             : {}),
