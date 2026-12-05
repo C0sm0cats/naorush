@@ -475,6 +475,25 @@ export function warnMark(s, t) {
   return null;
 }
 
+/** Half the width of a printer's body (tiles), as drawn (props.js `printer`). */
+export const PRINTER_HALF = 0.6;
+
+/**
+ * Is the hero over a printer's body (JN-16): their middle above it, feet anywhere from
+ * its foot to just above its lid? Climbing on it looks safe, so it is: the sheet that
+ * would leave the slot right into their legs jams instead.
+ * @param {Sim} s @param {Thing} t
+ */
+export const onPrinter = (s, t) => {
+  const h = s.hero;
+  return (
+    h.state !== 'dead' &&
+    Math.abs(h.x + HERO.w / 2 - t.x) < PRINTER_HALF &&
+    h.y > t.y - 0.1 &&
+    h.y < t.y + 1.2
+  );
+};
+
 /** Printer that fires paper sheets along the floor: blink, then shoot. @param {Sim} s @param {Thing} t */
 export function stepPrinter(s, t) {
   const k = phaseOf(s, t, PERIOD.printer);
@@ -483,9 +502,79 @@ export function stepPrinter(s, t) {
   if (t.state !== prev && t.state === 'blink') emit(s, 'telegraph', t.x, t.y + 1);
   if (prev === 'blink' && t.state === 'idle') {
     const dir = t.dir ?? 1;
+    if (onPrinter(s, t)) {
+      emit(s, 'poof', t.x + dir * 0.6, t.y + 0.4);
+      return;
+    }
     s.things.push(make('paper', t.x + dir * 0.7, t.y + 0.35, { vx: dir * 7, state: 'fly' }));
     emit(s, 'paperShot', t.x + dir * 0.6, t.y + 0.4);
   }
+}
+
+/**
+ * What a fall down column c from row r ends in (IN-38, IN-47): live cables, the void
+ * (open stages only: elsewhere the building closes the map), or a floor (`null`).
+ * Loose slabs count as floor here: each one wears its own mark ({@link slabCover}).
+ * @param {import('./world.js').World} s @param {number} c @param {number} r
+ * @returns {'cables' | 'void' | null}
+ */
+export function fallEnd(s, c, r) {
+  for (let y = r; y >= 0; y--) {
+    if (tileAt(s, c, y) === TILE.HAZARD) return 'cables';
+    if (solid(s, c, y)) return null;
+  }
+  return s.open ? 'void' : null;
+}
+
+/**
+ * @typedef {{x: number, y: number, side: number, cause: 'cables' | 'void'}} Edge
+ *   A lethal rim: `x` the rim's edge (tiles), `y` the floor top, `side` the way the
+ *   drop lies (+1 right, -1 left).
+ */
+
+/**
+ * IN-38 « Rubalise du vide »: every rim a hero can walk off into live cables or the
+ * void, from the stage's layout as built (no slab gone, no box knocked out). A rim is
+ * a floor tile with room to stand on it (two free rows) next to a column the hero
+ * fits down (two free rows at the same height) whose fall ends in cables or the void.
+ * Pure; worked out once when the stage is built.
+ * @param {import('./world.js').World} s
+ * @returns {Edge[]}
+ */
+export function lethalEdges(s) {
+  /** @type {Edge[]} */
+  const out = [];
+  /** @param {number} c @param {number} r */
+  const free = (c, r) => !solid(s, c, r) && tileAt(s, c, r) !== TILE.HAZARD;
+  for (let r = 1; r < s.h - 1; r++)
+    for (let c = 0; c < s.w; c++) {
+      const below = tileAt(s, c, r - 1);
+      if (!solid(s, c, r - 1) || below === TILE.LOOSE || !free(c, r) || !free(c, r + 1)) continue;
+      for (const side of [-1, 1]) {
+        const n = c + side;
+        if (n < 0 || n >= s.w || !free(n, r) || !free(n, r + 1)) continue;
+        const cause = fallEnd(s, n, r);
+        if (cause) out.push({ x: side > 0 ? c + 1 : c, y: r, side, cause });
+      }
+    }
+  return out;
+}
+
+/**
+ * IN-47: what a loose slab (or a hidden trapdoor) gives onto once it goes: live
+ * cables, the void, or `null` over a floor (a step down). Slabs further down fall
+ * too, so the look goes through them.
+ * @param {import('./world.js').World} s @param {{x: number, y: number}} t The slab (column, row).
+ * @returns {'cables' | 'void' | null}
+ */
+export function slabCover(s, t) {
+  const c = Math.floor(t.x);
+  for (let y = Math.round(t.y) - 1; y >= 0; y--) {
+    const k = tileAt(s, c, y);
+    if (k === TILE.HAZARD) return 'cables';
+    if (k !== TILE.LOOSE && solid(s, c, y)) return null;
+  }
+  return s.open ? 'void' : null;
 }
 
 /** @param {Sim} s @param {Thing} t */

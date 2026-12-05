@@ -1500,6 +1500,231 @@ function shockSign() {
 /** Builders of the pit models, for the tests. */
 export const PIT_MODELS = { pitCables, pitDrape, shockSign };
 
+// IN-38 « Rubalise du vide »: a red and white tape between two little cones at the
+// rim of every drop into cables or the void, with a red chevron on the rim's cone
+// pointing down. It stands up, facing the screen (a mark flat on a floor above the
+// camera's eye would vanish), at the front of the floor, out of the hero's way.
+
+const TAPE_RED = '#ff3b2f';
+const TAPE_WHITE = '#f4f2ec';
+
+/** Where the tape stands (tiles): rim side first, from the floor top. */
+export const RUBALISE = Object.freeze({
+  /** In front of the play plane, on the floor's front edge. */
+  z: 1.1,
+  /** Cones: one at the rim, one this far back on the floor. */
+  near: 0.14,
+  far: 0.9,
+  cone: 0.42,
+  /** Middle of the tape above the floor (IN-38: 0.35). */
+  tape: 0.35,
+  /** Tape height; « Repères renforcés » makes it thicker and hatched. */
+  band: 0.07,
+  bandStrong: 0.13,
+  /** The chevron on the rim's cone: tip and arms' top above the floor. */
+  tip: 0.5,
+  top: 0.8,
+});
+
+/**
+ * A flat quad facing +z, corners given anticlockwise as [x, y].
+ * @param {MeshBuilder} b @param {number[][]} q @param {number} z @param {string} color @param {number} mat
+ */
+function quad(b, q, z, color, mat) {
+  const [p0, p1, p2, p3] = q;
+  b.grid(
+    1,
+    1,
+    (u, v) => {
+      const ax = p0[0] + (p1[0] - p0[0]) * u,
+        ay = p0[1] + (p1[1] - p0[1]) * u,
+        bx = p3[0] + (p2[0] - p3[0]) * u,
+        by = p3[1] + (p2[1] - p3[1]) * u;
+      return { p: [ax + (bx - ax) * v, ay + (by - ay) * v, z], n: [0, 0, 1] };
+    },
+    rgb(color),
+    mat,
+  );
+}
+
+/**
+ * A bar from (x0, y0) to (x1, y1), `w` thick, as a quad facing +z.
+ * @param {MeshBuilder} b @param {number} x0 @param {number} y0 @param {number} x1 @param {number} y1
+ * @param {number} w @param {number} z @param {string} color @param {number} mat
+ */
+function bar(b, x0, y0, x1, y1, w, z, color, mat) {
+  const len = Math.hypot(x1 - x0, y1 - y0) || 1;
+  const nx = (-(y1 - y0) / len) * (w / 2),
+    ny = ((x1 - x0) / len) * (w / 2);
+  const q = [
+    [x0 - nx, y0 - ny],
+    [x1 - nx, y1 - ny],
+    [x1 + nx, y1 + ny],
+    [x0 + nx, y0 + ny],
+  ];
+  // Anticlockwise seen from +z whichever way the bar runs.
+  const cross =
+    (q[1][0] - q[0][0]) * (q[3][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[3][0] - q[0][0]);
+  quad(b, cross > 0 ? q : [q[0], q[3], q[2], q[1]], z, color, mat);
+}
+
+/**
+ * One rubalise, added to `b` (IN-38): rim at x, floor top at y, the drop on `side`.
+ * @param {MeshBuilder} b @param {number} x @param {number} y @param {number} side
+ * @param {boolean} strong « Repères renforcés »: thicker, hatched tape.
+ */
+function rubalise(b, x, y, side, strong) {
+  const R = RUBALISE;
+  const z = R.z;
+  const near = x - side * R.near,
+    far = x - side * R.far;
+  for (const cx of [near, far]) {
+    const s = b.mat.length;
+    rb(b, [0, 0.015, 0], [0.12, 0.015, 0.12], 0.01, GRAPHITE, MATTE, 2);
+    // The cone in red, white, red bands.
+    /** @type {Array<[number, number, string, number]>} */
+    const bands = [
+      [0.03, 0.16, TAPE_RED, EMISSIVE],
+      [0.16, 0.26, TAPE_WHITE, MATTE],
+      [0.26, R.cone, TAPE_RED, EMISSIVE],
+    ];
+    /** @param {number} h */
+    const r = (h) => 0.095 - (h / R.cone) * 0.07;
+    for (const [h0, h1, color, mat] of bands)
+      b.lathe(
+        [0, 0, 0],
+        [
+          [r(h0), h0],
+          [r(h1), h1],
+        ],
+        color,
+        { mat, seg: 8 },
+      );
+    b.lathe(
+      [0, 0, 0],
+      [
+        [r(R.cone), R.cone],
+        [0, R.cone],
+      ],
+      TAPE_RED,
+      { mat: EMISSIVE, seg: 8 },
+    );
+    place(b, s, [1, 0, 0, 0, 1, 0, 0, 0, 1], [cx, y, z]);
+  }
+  // The tape: stripes slanted when hatched, square otherwise.
+  const h = strong ? R.bandStrong : R.band;
+  const y0 = y + R.tape - h / 2,
+    y1 = y + R.tape + h / 2;
+  const a = Math.min(near, far) + 0.06,
+    e = Math.max(near, far) - 0.06;
+  const n = Math.max(3, Math.round((e - a) / 0.11));
+  const step = (e - a) / n;
+  const lean = strong ? h * 0.8 : 0;
+  quad(
+    b,
+    [
+      [a, y0],
+      [e, y0],
+      [e, y1],
+      [a, y1],
+    ],
+    z + 0.005,
+    TAPE_WHITE,
+    MATTE,
+  );
+  for (let i = 0; i < n; i += 2) {
+    const u0 = a + i * step,
+      u1 = Math.min(e, u0 + step);
+    quad(
+      b,
+      [
+        [u0, y0],
+        [u1, y0],
+        [Math.min(e, u1 + lean), y1],
+        [Math.min(e, u0 + lean), y1],
+      ],
+      z + 0.01,
+      TAPE_RED,
+      EMISSIVE,
+    );
+  }
+  // The chevron on the rim's cone, pointing down, on a dark outline.
+  const w = 0.17;
+  for (const [t, color, mat, dz] of /** @type {const} */ ([
+    [0.1, GRAPHITE, MATTE, 0.02],
+    [0.06, TAPE_RED, EMISSIVE, 0.025],
+  ])) {
+    bar(b, near - w, y + R.top, near, y + R.tip, t, z + dz, color, mat);
+    bar(b, near, y + R.tip, near + w, y + R.top, t, z + dz + 0.001, color, mat);
+  }
+}
+
+/**
+ * Every rubalise of a stage in one model (IN-38): one draw for the whole stage,
+ * in world coordinates.
+ * @param {ReadonlyArray<{x: number, y: number, side: number}>} edges
+ * @param {boolean} [strong] With the stronger cues option (thicker, hatched tape).
+ */
+export function edgeMarks(edges, strong = false) {
+  const b = new MeshBuilder();
+  for (const e of edges) rubalise(b, e.x, e.y, e.side, strong);
+  return b;
+}
+
+/** IN-47: what glows through the cracks of a slab: live cables red, the void night blue. */
+export const SLAB_GLOW = Object.freeze({ cables: '#ff3b2f', void: '#4a7dff' });
+
+/**
+ * IN-47: the glow through the cracks of a run of `n` slabs that give onto live cables
+ * (red zigzags, like sparks) or the void (blue chevrons pointing down): on the top
+ * cracks and across the front edge, facing the screen. Same origin as `loose` (top
+ * face, centred on the run), drawn over it.
+ * @param {'cables' | 'void'} cause @param {number} n
+ */
+function slabGlow(cause, n) {
+  const b = new MeshBuilder();
+  const color = SLAB_GLOW[cause];
+  for (let k = 0; k < n; k++) {
+    const cx = -n / 2 + k + 0.5;
+    for (const [z, d] of [
+      [1.45, 1],
+      [0.55, -1],
+      [-0.4, -1],
+    ])
+      for (let i = 0; i < 4; i++)
+        posed(b, rotY(d * (i % 2 ? 0.6 : -0.6)), [cx - 0.36 + i * 0.24, 0.004, z], () =>
+          flatBox(b, [0, 0, 0], [0.13, 0.002, 0.009], color, EMISSIVE),
+        );
+    // The front edge (z 1.875, from y -0.19 to 0): the light leaking through.
+    const z = 1.882;
+    if (cause === 'cables')
+      for (let i = 0; i < 5; i++) {
+        const x0 = cx - 0.45 + i * 0.18;
+        bar(
+          b,
+          x0,
+          i % 2 ? -0.05 : -0.14,
+          x0 + 0.18,
+          i % 2 ? -0.14 : -0.05,
+          0.035,
+          z,
+          color,
+          EMISSIVE,
+        );
+      }
+    else
+      for (let i = 0; i < 3; i++) {
+        const x0 = cx - 0.3 + i * 0.3;
+        bar(b, x0 - 0.08, -0.04, x0, -0.15, 0.035, z, color, EMISSIVE);
+        bar(b, x0, -0.15, x0 + 0.08, -0.04, 0.035, z, color, EMISSIVE);
+      }
+  }
+  return b;
+}
+
+/** Builders of the IN-38 / IN-47 models, for the tests. */
+export const EDGE_MODELS = { edgeMarks, slabGlow };
+
 /**
  * @param {WebGL2RenderingContext} gl
  */
@@ -1534,6 +1759,12 @@ export function buildThings(gl) {
     pitCables4: mesh(pitCables(4)),
     pitDrape: mesh(pitDrape()),
     shockSign: mesh(shockSign()),
+    slabCables: mesh(slabGlow('cables', 1)),
+    slabCables2: mesh(slabGlow('cables', 2)),
+    slabCables4: mesh(slabGlow('cables', 4)),
+    slabVoid: mesh(slabGlow('void', 1)),
+    slabVoid2: mesh(slabGlow('void', 2)),
+    slabVoid4: mesh(slabGlow('void', 4)),
     boss: bossModels(gl),
   };
 }

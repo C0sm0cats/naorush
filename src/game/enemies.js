@@ -379,8 +379,40 @@ export function stepWave(s, t) {
 
 const PARRIED = new Set(['kpi', 'invite', 'paper']);
 
+/** Office workers a CR sends down (see traps.js knockDown). */
+const WORKERS = new Set(['colleague', 'intern', 'visio']);
+
+/**
+ * JN-17: a CR thrown at point blank. It leaves ahead of the hero's middle, so it would
+ * fly clean past an office worker already in contact; on its first step it reaches
+ * anyone standing between the thrower's middle and itself, at its height.
+ * @param {Sim} s @param {Thing} t
+ * @returns {Thing | undefined}
+ */
+function pointBlank(s, t) {
+  const h = s.hero;
+  if (t.t > DT * 1.5 || h.state === 'dead') return undefined;
+  const dir = Math.sign(t.vx) || 1;
+  const from = h.x + HERO.w / 2;
+  return s.things.find(
+    (k) =>
+      k.alive &&
+      WORKERS.has(k.kind) &&
+      (k.x - from) * dir >= 0 &&
+      (k.x - t.x) * dir < 0 &&
+      t.y > k.y &&
+      t.y < k.y + 1.8,
+  );
+}
+
 /** A thrown CR. @param {Sim} s @param {Thing} t */
 export function stepCr(s, t) {
+  const close = pointBlank(s, t);
+  if (close) {
+    t.alive = false;
+    if (!knockDown(s, close)) emit(s, 'block', t.x, t.y);
+    return;
+  }
   t.x += t.vx * DT;
   const c = Math.floor(t.x),
     r = Math.floor(t.y);

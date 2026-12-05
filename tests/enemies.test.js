@@ -566,3 +566,42 @@ describe('CRs stop at whatever they hit', () => {
     expect(cr?.x).toBeLessThan(19);
   });
 });
+
+describe('a CR thrown at point blank (JN-17)', () => {
+  for (const [ch, kind, down] of /** @type {const} */ ([
+    ['n', 'colleague', 'meeting'],
+    ['i', 'intern', 'stunned'],
+    ['z', 'visio', 'muted'],
+  ]))
+    it(`reaches a ${kind} already in contact`, () => {
+      // From right on top of them to just ahead of the hero's middle.
+      for (const gap of [0, 0.05, 0.1, 0.15]) {
+        const s = sim(
+          room(20, [
+            ['S', 2, 3],
+            [ch, 10, 3],
+          ]),
+        );
+        const k = find(s, kind);
+        k.vx = 0;
+        Object.assign(s.hero, { x: k.x - gap - HERO.w / 2, facing: 1, invuln: 99 });
+        const events = throwCr(s).concat(untilCrGone(s));
+        expect({ gap, state: k.state }).toEqual({ gap, state: down });
+        expect(has(events, 'block')).toBe(false);
+      }
+    });
+
+  it('never reaches behind the thrower', () => {
+    const s = sim(
+      room(20, [
+        ['S', 2, 3],
+        ['n', 10, 3],
+      ]),
+    );
+    const k = find(s, 'colleague');
+    k.vx = 0;
+    Object.assign(s.hero, { x: k.x + 0.3 - HERO.w / 2, facing: 1, invuln: 99 });
+    throwCr(s).concat(untilCrGone(s));
+    expect(k.state).not.toBe('meeting');
+  });
+});

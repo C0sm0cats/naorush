@@ -34,16 +34,27 @@ import {
   HARDCORE_TRAPS,
   PERIOD,
   PANEL_NEAR,
+  PRINTER_HALF,
   SPRINKLER,
   WET,
   phaseOf,
+  slabCover,
   warnMark,
   safeFloor,
   sinceSpray,
   wetSpan,
   wetUnder,
 } from '../src/game/traps.js';
-import { FONT, PIT, PIT_MODELS, SIGN_ROWS, SIGN_TEXT } from '../src/gfx/things.js';
+import {
+  EDGE_MODELS,
+  FONT,
+  PIT,
+  PIT_MODELS,
+  SIGN_ROWS,
+  SIGN_TEXT,
+  SLAB_GLOW,
+} from '../src/gfx/things.js';
+import { rgb } from '../src/gfx/voxels.js';
 import { IDLE, fill, has, input, room, run, runUntil, sim, throwCr } from './mechanics-kit.js';
 
 /** @typedef {import('./mechanics-kit.js').Sim} Sim */
@@ -369,6 +380,48 @@ describe('projectiles a CR can parry', () => {
   it('hits the hero with printer paper when nothing stops it', () => {
     const s = sim(room(20, [['S', 2, 3], ...fill('#', 10, 18, 3, 3), ['P', 12, 4]]));
     const r = runUntil(s, IDLE, (x) => x.hero.hearts < 4, 400);
+    expect(r.ok).toBe(true);
+  });
+
+  it('never hurts a hero standing over the printer: the sheet jams (JN-16)', () => {
+    // Fires left (the longer stretch of floor). Each hero, at every spot over its body,
+    // for three cycles: not a heart lost. Just past its front, the sheet still hits.
+    for (const hero of /** @type {const} */ (['kevin', 'charline']))
+      for (let off = -PRINTER_HALF + 0.05; off < PRINTER_HALF; off += 0.1) {
+        const s = sim(
+          room(16, [
+            ['S', 2, 3],
+            ['P', 8, 3],
+          ]),
+          hero,
+        );
+        const p = find(s, 'printer');
+        expect(p.dir).toBe(-1);
+        const at = p.x + off - HERO.w / 2;
+        let lost = false;
+        for (let i = 0; i < Math.ceil((PERIOD.printer * 3) / DT); i++) {
+          Object.assign(s.hero, { x: at, y: 3, vx: 0, vy: 0, state: 'ground', invuln: 0 });
+          lost ||= has(run(s, IDLE, 1), 'hurt');
+        }
+        expect({ hero, off, lost }).toEqual({ hero, off, lost: false });
+      }
+    const s = sim(
+      room(16, [
+        ['S', 2, 3],
+        ['P', 8, 3],
+      ]),
+    );
+    const p = find(s, 'printer');
+    const ahead = p.x - PRINTER_HALF - 0.15 - HERO.w / 2;
+    const r = runUntil(
+      s,
+      (x) => {
+        Object.assign(x.hero, { x: ahead, y: 3, vx: 0, vy: 0, state: 'ground' });
+        return IDLE;
+      },
+      (x) => x.hero.hearts < 4,
+      Math.ceil(PERIOD.printer / DT) + 10,
+    );
     expect(r.ok).toBe(true);
   });
 
@@ -1552,5 +1605,52 @@ describe('the visio invitation and the wet floor read before they cost (JN-13, J
     }
     expect(wet).toBeGreaterThan(20);
     expect(dry).toBeGreaterThan(wet);
+  });
+});
+
+describe('IN-47 a slab that shows what it covers', () => {
+  it('tints the cracks of a slab over cables red, over a step none', () => {
+    // x 4: slab over cables; x 6: over a one-tile step; x 8: a slab over a slab over cables.
+    const s = sim(
+      room(14, [
+        ['-', 4, 2],
+        ['^', 4, 1],
+        ['-', 6, 2],
+        [' ', 6, 1],
+        ['-', 8, 2],
+        ['-', 8, 1],
+        ['^', 8, 0],
+      ]),
+    );
+    const at = (/** @type {number} */ x) => slabCover(s, { x, y: 2 });
+    expect([at(4), at(6), at(8)]).toEqual(['cables', null, 'cables']);
+    // The void only opens under an open stage (the rooftop).
+    const roof = sim({
+      ...room(10, [
+        ['-', 4, 2],
+        [' ', 4, 1],
+        [' ', 4, 0],
+      ]),
+      open: true,
+    });
+    expect(slabCover(roof, { x: 4, y: 2 })).toBe('void');
+    // The glow: red over cables, night blue over the void, and lit (emissive).
+    const red = rgb(SLAB_GLOW.cables);
+    expect([(red >> 16) & 255, red & 255]).toEqual([255, 47]);
+    const blue = rgb(SLAB_GLOW.void);
+    expect(blue & 255).toBeGreaterThan((blue >> 16) & 255);
+    for (const cause of /** @type {const} */ (['cables', 'void'])) {
+      const b = EDGE_MODELS.slabGlow(cause, 1);
+      expect(b.mat.length).toBeGreaterThan(0);
+      // A part of it faces the screen on the slab's front edge (z 1.875), not only the top.
+      const front = [];
+      for (let i = 0; i < b.pos.length; i += 3) if (b.pos[i + 2] > 1.875) front.push(b.pos[i + 1]);
+      expect(front.length).toBeGreaterThan(0);
+      expect(Math.max(...front)).toBeLessThan(0);
+      // Different shapes, not only colours: zigzags over cables, chevrons over the void.
+      expect(b.mat.length).not.toBe(
+        EDGE_MODELS.slabGlow(cause === 'void' ? 'cables' : 'void', 1).mat.length,
+      );
+    }
   });
 });

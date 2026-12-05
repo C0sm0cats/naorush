@@ -24,6 +24,7 @@ import { assetUrl, crop, loadImage } from './assets.js';
 import { buildStage } from './build-worker.js';
 import { POST_IT, POST_IT_MAX, PostIts, noteX } from './dialogue.js';
 import { drawLanding, drawPits, drawThing, drawTrail } from './draw-things.js';
+import { EdgeMarks } from './draw-edges.js';
 import { bossPose, dancePose, heroLayers, heroPose, idlePose } from './poses.js';
 import { title } from './title.js';
 
@@ -444,6 +445,8 @@ export class LevelView {
     this.sprites = [];
     /** Per-frame draw items are recycled from here (see items()). */
     this.pool = new DrawPool();
+    /** IN-38 / IN-47: the rubalises of the lethal rims and the glow of the slabs over them. */
+    this.edgeMarks = new EdgeMarks(gl, sim);
     /** The list items() returns, refilled every frame. @type {DrawItem[]} */
     this.frame = [];
     /** Door and arena gate tiles, found once per tile map. @type {{tiles: Sim['tiles'] | null, doors: number[], gates: number[]}} */
@@ -626,6 +629,7 @@ export class LevelView {
     this.disposed = true;
     this.office?.dispose(this.gl);
     for (const s of this.sprites) s.dispose(this.gl);
+    this.edgeMarks.dispose();
     this.sprites = [];
   }
 
@@ -799,6 +803,8 @@ export class LevelView {
     }
     // JN-1: the live cables of the pits, sparking.
     drawPits(this, items, sim, t);
+    // IN-38: rubalise on every rim over cables or the void; IN-47: what a slab covers.
+    this.edgeMarks.draw(this, items, sim, t);
     // IN-28: where the jump or fall lands, and what it costs; IN-29: the failed try's steps.
     drawLanding(this, items, sim, t);
     drawTrail(this, items, sim);
