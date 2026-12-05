@@ -34,6 +34,19 @@ const CEILING_SHOW = 0.45;
 const RUN_AHEAD = 0.12;
 const RUN_REACH = 0.38;
 /**
+ * Wide screens (GP-5 5, GP-13): the lead grows too with the hero's running speed,
+ * WIDE_AHEAD seconds of travel more, up to WIDE_REACH of the view's width, and the
+ * camera's lag behind a runner is made up: a running jump's landing (the Parking's van and
+ * vacuum chain, 11.6 tiles) is in view at take-off. Back to the usual lead at a stop.
+ */
+const WIDE_AHEAD = 0.25;
+const WIDE_REACH = 0.3;
+/**
+ * Wide screens on an open-air stage (GP-5 5): the follow view sits this much lower (tiles),
+ * so a step down off a rooftop block (three tiles and more) shows at take-off.
+ */
+const OUTDOOR_LOW = 0.35;
+/**
  * Upright phones (AV-22): however fast the hero runs, their back stays at least
  * EDGE_KEEP of the width in from the edge of the screen (HERO_HALF: half the hero's
  * width, world.js HERO.w / 2).
@@ -226,19 +239,36 @@ export function portraitLead(visW, facing, run) {
 }
 
 /**
+ * Lead (tiles, signed) of a wide screen's follow camera over the hero: the usual
+ * min(2.5, 12 % of the width) in the facing direction, plus WIDE_AHEAD seconds of the
+ * running speed `run`, at most WIDE_REACH of the width; plus the camera's lag behind that
+ * speed (GP-5 5).
+ * @param {number} visW @param {number} facing @param {number} run
+ */
+export function landscapeLead(visW, facing, run) {
+  const reach = visW * WIDE_REACH;
+  const lead = Math.max(
+    -reach,
+    Math.min(reach, facing * Math.min(2.5, visW * 0.12) + run * WIDE_AHEAD),
+  );
+  return lead + run / FOLLOW_RATE;
+}
+
+/**
  * Camera target (centre of the view) for a framing, kept inside the building: the
  * top of the screen never rises above the ceiling (indoors), and a view taller than
  * the room is pinned under the ceiling (the extra goes below the floor, under the
  * touch pads); outdoors such a view is centred on the level. Upright phones lead
- * further ahead, more for a runner ({@link portraitLead}).
+ * further ahead, more for a runner ({@link portraitLead}), wide screens too ({@link
+ * landscapeLead}); outdoors a wide screen sits OUTDOOR_LOW lower.
  * @param {number} aspect @param {number} visH
- * @param {{x: number, y: number, facing: number, low?: number, drop?: number | null, pads?: number}} focus
+ * @param {{x: number, y: number, facing: number, visH?: number, low?: number, drop?: number | null, pads?: number}} focus
  * @param {{w: number, h: number, sky?: number}} bounds
  * @param {number} [look] Extra vertical offset (tiles): negative looks down (falls).
  * @param {number} [hud] Tiles at the top of the view hidden under the HUD: the top of
  *   the screen may rise that much higher (under the HUD), up to the ceiling slab's top.
- * @param {number} [run] Hero's horizontal speed (tiles/s, smoothed): upright phones lead
- *   further ahead of a runner (GP-5).
+ * @param {number} [run] Hero's horizontal speed (tiles/s, smoothed): the view leads further
+ *   ahead of a runner (GP-5).
  * @param {number | null} [drop] The drop kept in view ({@link Camera#keepDrop}), when it is
  *   not `focus.drop` (RV-11: turned round at a rim, the pads' allowance stays).
  * @returns {[number, number]}
@@ -255,7 +285,9 @@ export function cameraTarget(
 ) {
   const visW = visH * aspect;
   const lead =
-    aspect < 1 ? portraitLead(visW, focus.facing, run) : focus.facing * Math.min(2.5, visW * 0.12);
+    aspect < 1 ? portraitLead(visW, focus.facing, run) : landscapeLead(visW, focus.facing, run);
+  // Outdoors, a wide screen's follow view sits a little lower (GP-5 5).
+  const low = aspect >= 1 && bounds.sky && focus.visH === undefined ? OUTDOOR_LOW : 0;
   const x0 = visW / 2 - 0.5,
     x1 = bounds.w - visW / 2 + 0.5;
   const tx = x0 > x1 ? bounds.w / 2 : Math.max(x0, Math.min(x1, focus.x + lead));
@@ -270,7 +302,7 @@ export function cameraTarget(
       ? cap < Infinity
         ? y1
         : (y0 + y1) / 2
-      : Math.max(y0, Math.min(y1, focus.y + 2.2 + look));
+      : Math.max(y0, Math.min(y1, focus.y + 2.2 - low + look));
   return [tx, ty];
 }
 

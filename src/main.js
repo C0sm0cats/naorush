@@ -1366,7 +1366,7 @@ function frame(now) {
               ceiling: ceilingThreat(sim),
               pads: touchLift,
               // IN-39: an upright phone pulls back to show where a jump lands (never at
-              // rest, never with reduced motion); the probe is the one drawLanding reads.
+              // rest, never with reduced motion), from the landing probe (keys as held).
               land:
                 !reducedMotion && h.state === 'air' && renderer.width < renderer.height
                   ? landingProbe(sim)

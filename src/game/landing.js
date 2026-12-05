@@ -4,7 +4,8 @@ import { DT, GRAVITY, HERO, TILE, blocked, inCables, solid, tileAt } from './wor
 
 /**
  * IN-28, GP-10 « Point de chute »: where the current jump or fall will end, and what
- * that costs, read before it happens. A pure probe: it replays the hero's flight on its
+ * that costs, read before it happens (an upright phone's camera pulls back to show it,
+ * IN-39; the on-screen mark it first fed is gone, UX-1). A pure probe: it replays the hero's flight on its
  * own few numbers (the sim's rules for gravity, walls, ledges, lifts, cables and the
  * void), never allocating; the simulation is left as it was found (GP-5: the tiles of
  * loose slabs that give way during the flight are emptied while it is followed, then
@@ -54,7 +55,7 @@ export const LANDING = Object.freeze({
   walk: 1.2,
   /** Slowest walk followed off a rim (tiles/s): standing still tells nothing. */
   moving: 0.5,
-  /** The mark shows only for a landing this far below the feet (tiles), or a death. */
+  /** {@link markShown}: a landing this far below the feet (tiles) is worth telling, or a death. */
   show: 1.5,
 });
 
@@ -432,8 +433,9 @@ function cost(s, fall, n) {
 }
 
 /**
- * Whether the mark is worth showing for this answer: a death, or a landing more than
- * LANDING.show tiles below the feet.
+ * Whether this answer is worth telling: a death, or a landing more than LANDING.show
+ * tiles below the feet (the rule of the landing mark removed by UX-1; still read by the
+ * deaths' witness, tests/kit/witness.js, and tests/landing.test.js).
  * @param {typeof LANDED} p
  */
 export const markShown = (p) =>

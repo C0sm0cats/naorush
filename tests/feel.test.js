@@ -317,7 +317,7 @@ describe('deaths', () => {
   function drop(s, frames, tail) {
     /** @type {string | null} */
     let told = null;
-    /** RV-19: the probe as the game reads it (drawLanding: no argument, the keys held). */
+    /** RV-19: the probe as the game reads it (no argument: the keys held, as main.js calls it). */
     /** @type {string | null} */
     let game = null;
     /** @type {string | null} */

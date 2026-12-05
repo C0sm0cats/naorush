@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { LEVELS } from '../src/data/levels/index.js';
 import { HERO, createSim, dropAhead, slabDrop, step } from '../src/game/sim.js';
-import { landingProbe, markShown } from '../src/game/landing.js';
+import { landingProbe } from '../src/game/landing.js';
+import { fallEnd, lethalEdges } from '../src/game/traps.js';
 import { solve } from '../src/game/solver.js';
 import { TILE, ceilingThreat, solid, tileAt } from '../src/game/world.js';
 import { IDLE, fill, input, room, sim } from './mechanics-kit.js';
@@ -1015,6 +1016,8 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
     );
     writeFileSync(new URL('./camera-routes.json', import.meta.url), `{\n${lines.join(',\n')}\n}\n`);
   });
+  /** A jump this many steps after leaving a floor still leaves from its rim (sim.js COYOTE, 0.1 s). */
+  const COYOTE_STEPS = 7;
   /** IN-39: a landing in view this many steps (0.25 s) before touchdown was seen in time. */
   const LAND_SEEN = 15;
   /** Upright phones follow 1.1 tiles lower (main.js touchLift). */
@@ -1066,12 +1069,19 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
     });
     let f = -1;
     let open = -1;
-    /** GP-5: the game at every take-off, the upright phone's camera with it. */
+    let floorY = NaN;
+    let floorF = -Infinity;
+    /** GP-5: the game at every take-off, both cameras with it. */
     /** @type {Snap[]} */
     const snaps = [];
     for (const [bits, n] of runs)
       for (let k = 0; k < n; k++) {
         f++;
+        // Where the feet last stood before the take-off (a rim's floor; coyote time too).
+        if (s.hero.state === 'ground') {
+          floorY = s.hero.y;
+          floorF = f;
+        }
         step(s, INPUTS[bits]);
         const h = s.hero;
         const jumped = s.events.some((e) => e.type === 'jump');
@@ -1100,14 +1110,17 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
             v.m.set(viewProj);
             v.flown = 0;
           }
+          // Where the jump lands: the feet, or the ledge a hanging hero holds (the feet
+          // dangle under it, below the map on the roof's pillars).
+          const ly = h.state === 'hang' && h.ledge ? h.ledge.y : h.y + 0.2;
           if (open >= 0 || jumped) {
             if (landed) {
               const x = h.x + HERO.w / 2;
               const n = Math.min(v.flown, v.ring.length);
               let first = -1;
               for (let i = 0; i < n && first < 0; i++) {
-                const nx = ndcX(v.ring[i], x, h.y + 0.2),
-                  ny = ndcY(v.ring[i], x, h.y + 0.2);
+                const nx = ndcX(v.ring[i], x, ly),
+                  ny = ndcY(v.ring[i], x, ly);
                 if (Math.abs(nx) <= 1.05 && Math.abs(ny) <= 1.05) first = i;
               }
               v.seen.push(first >= 0 && first <= Math.max(0, n - LAND_SEEN));
@@ -1115,7 +1128,7 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
           }
           if (landed) {
             const x = h.x + HERO.w / 2;
-            v.out.push([ndcX(v.m, x, h.y + 0.2), ndcY(v.m, x, h.y + 0.2)]);
+            v.out.push([ndcX(v.m, x, ly), ndcY(v.m, x, ly)]);
           }
         }
         if (jumped) {
@@ -1123,8 +1136,9 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
           snaps.push({
             f,
             s: structuredClone(s),
-            cam: cloneCam(views[1].cam),
-            m: views[1].m.slice(),
+            cams: views.map((v) => cloneCam(v.cam)),
+            ms: views.map((v) => v.m.slice()),
+            floor: f - floorF <= COYOTE_STEPS ? floorY : NaN,
           });
         } else if (landed) open = -1;
       }
@@ -1171,25 +1185,30 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
   const blind = (/** @type {Array<[number, number]>} */ js, edge = 1.05) =>
     js.filter(([x, y]) => Math.abs(x) > edge || Math.abs(y) > edge).length;
 
-  // ---- GP-5, « saut à l'aveugle » (definition validated on 2026-12-05) -----------------
-  // A blind jump: its landing is out of the upright frame at take-off AND what it costs (a
-  // heart, a return to the badge) does not read in time. Judged on the costly jumps out of
-  // the upright frame of the kept routes: from every take-off of a route, the same jump
-  // played on with other keys in the air (the route's keys for 0 to 36 steps, then a
-  // direction, or none, with jump held or let go: a jump let go at mid-course, a turn back),
-  // every flight that ends on a heart or a death with its landing out of the frame at
-  // take-off is held to the four conditions (the fourth, the death map, is in
-  // tests/deathmap.test.js):
-  // (1) the mark never says « safe » before that heart or death, once the keys stay as they
-  //     are (what it says before the keys change is about the jump the keys were making); a
-  //     cautious error (a heart for a safe landing, a cross for a heart) is allowed;
-  // (2) it shows within 0.1 s of the take-off (of the change of keys), and the landing is in
-  //     the frame at least 0.25 s before the contact (the void: where the fall leaves the
-  //     bottom of the map);
-  // (3) once the red cross says it until the death, some control in the air still avoids it.
-  // The flight ends at the first contact: a floor, a lift, a ledge, live cables, the void,
-  // or anyone's blow or push (a colleague's bump, a hit: not a landing, not judged).
-  /** @typedef {{f: number, s: import('../src/game/sim.js').Sim, cam: Camera, m: Float32Array}} Snap */
+  // ---- GP-5, « saut à l'aveugle » (prompt/LISTES.md, Caméra, 2026-12-05) -------------
+  // A blind jump: its landing is out of the frame at take-off AND what it costs (a heart,
+  // a return to the badge) is neither told by the scenery before the take-off nor seen in
+  // time to be avoided in the air. No overlay counts: only the fixed scenery (the hazard
+  // tape of IN-38, src/app/draw-edges.js) and the camera. Judged on the costly jumps out of
+  // the frame of the kept routes: from every take-off of a route, the same jump played on
+  // with other keys in the air (the route's keys for 0 to 36 steps, then a direction, or
+  // none, with jump held or let go: a jump let go at mid-course, a turn back), every flight
+  // that ends on a heart or a death with its landing out of the frame at take-off is held to
+  // (2) on an upright phone, the landing in the frame at least 0.25 s before the contact
+  //     (the void: where the fall leaves the bottom of the map);
+  // (3) on an upright phone and on a PC, a death either left from a rim whose tape was in the
+  //     frame at take-off, or can still be avoided by a control in the air from the step its
+  //     danger comes into the frame.
+  // (1) is tests/edges.test.js (a tape on every deadly rim), (4) tests/deathmap.test.js,
+  // (5) the PC and IN-39 tests below. The flight ends at the first contact: a floor, a lift,
+  // a ledge, live cables, the void, or anyone's blow or push (a colleague's bump, a hit:
+  // not a landing, not judged).
+  /**
+   * The game at a take-off, each screen's camera with it (DEVICES order) and its frame;
+   * `floor`: the feet's height just before, on the ground (NaN: off a lift's deck counts
+   * too, in the air: a double jump).
+   * @typedef {{f: number, s: import('../src/game/sim.js').Sim, cams: Camera[], ms: Float32Array[], floor: number}} Snap
+   */
   /** A camera with all its state (the follow camera smooths over its own past). @param {Camera} c */
   function cloneCam(c) {
     return /** @type {Camera} */ (
@@ -1198,14 +1217,10 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
   }
   /** Steps after the take-off the keys may change at. */
   const SWITCH_AT = [0, 6, 12, 18, 24, 36];
-  /** The mark shows within this many steps (0.1 s) of the take-off or of the change. */
-  const MARK_IN = 6;
   /** Longest flight followed (4 s). */
   const FLIGHT_MAX = 240;
-  /** The upright phone's frames of the flight under way (reused). */
-  const frames = Array.from({ length: FLIGHT_MAX }, () => new Float32Array(16));
-  /** What the mark said after each step of the flight ('' when it is not shown). */
-  const said = /** @type {string[]} */ ([]);
+  /** Each screen's frames of the flight under way (reused). */
+  const frames = DEVICES.map(() => Array.from({ length: FLIGHT_MAX }, () => new Float32Array(16)));
   /**
    * How a flight ends on this step, or null while it goes on.
    * @param {import('../src/game/sim.js').Sim} s
@@ -1222,45 +1237,46 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
   /** @param {boolean} left @param {boolean} right @param {boolean} jump */
   const keys = (left, right, jump) => input({ left, right, jump });
   /**
-   * One step of the game on an upright phone, as main.js runs it: the simulation, the
-   * mark drawLanding draws (landing.js markShown), the follow camera with the landing.
+   * One step of the game as main.js runs it, the simulation then each screen's follow
+   * camera (the landing of the flight under way, IN-39).
    * @param {import('../src/game/sim.js').Sim} s @param {import('../src/game/sim.js').Input} inp
-   * @param {Camera} cam @param {{w: number, h: number, sky: number}} bounds
-   * @param {Float32Array} m Receives the view-projection. @returns {string} The mark.
+   * @param {Camera[]} cams @param {{w: number, h: number, sky: number}} bounds
+   * @param {number} j Index of the step in the flight (frames[d][j] receive the view-projections).
    */
-  function uprightStep(s, inp, cam, bounds, m) {
+  function gameStep(s, inp, cams, bounds, j) {
     step(s, inp);
     const h = s.hero;
-    const [, aspect, lift] = DEVICES[1];
-    const p = landingProbe(s);
-    const mark = markShown(p) ? p.cost : '';
-    const focus = fightFocus(s, lift, aspect) ?? {
-      x: h.x + HERO.w / 2,
-      y: h.y - lift,
-      facing: h.facing,
-      peek: h.peek ?? 0,
-      drop: dropAhead(s),
-      ceiling: ceilingThreat(s),
-      pads: lift,
-      land: h.state === 'air' ? landingProbe(s) : null,
-    };
-    m.set(cam.update(1 / 60, aspect, focus, bounds).viewProj);
-    return mark;
+    const drop = dropAhead(s);
+    const ceiling = ceilingThreat(s);
+    const land = h.state === 'air' ? landingProbe(s) : null;
+    for (let d = 0; d < DEVICES.length; d++) {
+      const [, aspect, lift] = DEVICES[d];
+      const focus = fightFocus(s, lift, aspect) ?? {
+        x: h.x + HERO.w / 2,
+        y: h.y - lift,
+        facing: h.facing,
+        peek: h.peek ?? 0,
+        drop,
+        ceiling,
+        pads: lift,
+        land,
+      };
+      frames[d][j].set(cams[d].update(1 / 60, aspect, focus, bounds).viewProj);
+    }
   }
   /**
    * A route's jump played on with other keys: `keysAt(j)` for the j-th step after the
-   * take-off. Fills `frames` and `said`.
+   * take-off. Fills `frames`.
    * @param {Snap} snap @param {(j: number) => import('../src/game/sim.js').Input} keysAt
    * @param {{w: number, h: number, sky: number}} bounds
    */
   function fly(snap, keysAt, bounds) {
     const s = structuredClone(snap.s);
-    const cam = cloneCam(snap.cam);
-    said.length = 0;
+    const cams = snap.cams.map(cloneCam);
     /** @type {{x: number, y: number} | null} */
     let rim = null;
     for (let j = 1; j <= FLIGHT_MAX; j++) {
-      said.push(uprightStep(s, keysAt(j), cam, bounds, frames[j - 1]));
+      gameStep(s, keysAt(j), cams, bounds, j - 1);
       const h = s.hero;
       // Into the void: where the fall leaves the bottom of the map.
       if (!rim && h.y < 0) rim = { x: h.x + HERO.w / 2, y: 0 };
@@ -1278,27 +1294,77 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
   /** @param {Float32Array} m @param {{x: number, y: number}} p */
   const inFrame = (m, p) => Math.abs(ndcX(m, p.x, p.y)) <= 1 && Math.abs(ndcY(m, p.x, p.y)) <= 1;
   /**
-   * The costly route jumps out of the upright frame of a hero on a stage, and how each
-   * condition fares (a line per failure).
+   * GP-5 (3): a deadly rim taped in the frame at take-off (IN-38, traps.js lethalEdges, as
+   * draw-edges.js tapes them; its tape: the rim's corner, a little above the floor): the
+   * rim the hero took off from (of the floor the feet last stood on, on the way the flight
+   * went, at most a tile behind: a jump in coyote time), or a rim of the pit the flight
+   * ends in (every column from the rim to the death falls into the same cables or void).
+   * @param {ReadonlyArray<import('../src/game/traps.js').Edge>} edges @param {Snap} snap
+   * @param {Float32Array} m @param {number} way +1 right, -1 left.
+   * @param {{x: number, cause: string}} end Where the flight ended, and why.
+   */
+  function tapedRim(edges, snap, m, way, end) {
+    const s = snap.s;
+    const mid = s.hero.x + HERO.w / 2;
+    const cause = end.cause === 'void' || end.cause === 'cables' ? end.cause : '';
+    /** @param {import('../src/game/traps.js').Edge} e */
+    const pit = (e) => {
+      const c1 = Math.floor(end.x);
+      if (!cause || (c1 + 0.5 - e.x) * e.side < 0) return false;
+      for (let c = e.side > 0 ? e.x : e.x - 1; c !== c1 + e.side; c += e.side)
+        if (fallEnd(s, c, e.y) !== cause) return false;
+      return true;
+    };
+    return edges.some(
+      (e) =>
+        ((e.side === way && Math.abs(e.y - snap.floor) < 0.3 && (e.x - mid) * way > -1) ||
+          pit(e)) &&
+        inFrame(m, { x: e.x, y: e.y + 0.15 }),
+    );
+  }
+  /**
+   * Where a fall into the void shows as a danger: the mouth of the pit at the death
+   * column, as high as the lower of its two sides' floors (the void has no bottom to see).
+   * @param {import('../src/game/sim.js').Sim} s @param {number} x @param {number} top Rows above it are not looked at.
+   */
+  function mouth(s, x, top) {
+    const c0 = Math.floor(x);
+    let y = top;
+    for (const side of [-1, 1])
+      for (let c = c0; c >= 0 && c < s.w; c += side) {
+        let r = Math.floor(top);
+        while (r >= 0 && !solid(s, c, r)) r--;
+        if (r >= 0) {
+          y = Math.min(y, r + 1);
+          break;
+        }
+      }
+    return { x, y };
+  }
+  /**
+   * The costly route jumps out of the frame of a hero on a stage, per screen, and how
+   * conditions (2) (upright) and (3) (both) fare (a line per failure).
    * @param {number} index @param {ReturnType<typeof jumps>} js
    */
   function costly(index, js) {
     const level = LEVELS[index];
-    const r = {
+    const tally = () => ({
       costly: 0,
       hearts: 0,
       deaths: 0,
-      lies: /** @type {string[]} */ ([]),
+      taped: 0,
       late: /** @type {string[]} */ ([]),
       doomed: /** @type {string[]} */ ([]),
-    };
+    });
+    const r = { pc: tally(), portrait: tally() };
     if (!js.snaps) throw new Error('take-offs already judged');
+    const edges = js.snaps.length ? lethalEdges(js.snaps[0].s) : [];
     for (const snap of js.snaps) {
       const s0 = snap.s;
       const bounds = { w: s0.w, h: s0.h, sky: level.theme === 'rooftop' ? 4 : 0 };
       /** The route's keys j steps after the take-off. @param {number} j */
       const route = (j) => js.flat[snap.f + j] ?? IDLE;
-      const ends = new Set();
+      const ends = DEVICES.map(() => new Set());
       for (const k of SWITCH_AT)
         for (const dir of [-1, 0, 1])
           for (const jump of [true, false]) {
@@ -1308,48 +1374,58 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
             if (!end || (end.end !== 'heart' && end.end !== 'death')) continue;
             // The same flight reached by other keys is judged once.
             const sig = `${end.end} ${end.n} ${end.at.x.toFixed(2)}`;
-            if (ends.has(sig) || inFrame(snap.m, end.at)) continue;
-            ends.add(sig);
-            r.costly++;
-            if (end.end === 'heart') r.hearts++;
-            else r.deaths++;
-            const tag = `${level.id} ${s0.heroId} step ${snap.f} (${snap.s.hero.x.toFixed(1)}, ${snap.s.hero.y.toFixed(1)}), keys changed after ${k}: ${dir} ${jump ? 'jump' : '-'} → ${end.end} ${end.cause} after ${end.n}`;
             const n = end.n;
-            // (1) Never « safe » once the keys stay as they are, until the contact.
-            const lie = said.findIndex((c, j) => j >= k && j < n - 1 && c === 'safe');
-            if (lie >= 0) r.lies.push(`${tag}: « safe » at ${lie + 1}`);
-            // (2) Shown within 0.1 s of the take-off or the change; the landing in the
-            // frame 0.25 s before the contact.
-            const shown = said.findIndex((c, j) => j >= k && c !== '');
-            let seen = -1;
-            for (let i = 0; i < n && seen < 0; i++) if (inFrame(frames[i], end.at)) seen = i + 1;
-            if (shown < 0 || shown + 1 > k + MARK_IN || seen < 0 || seen > n - LAND_SEEN)
-              r.late.push(`${tag}: mark at ${shown + 1}, landing in frame at ${seen}`);
-            // (3) The red cross said until the death: from its first step, some control
-            // in the air avoids it.
-            let j0 = n - 2;
-            while (j0 >= 0 && said[j0] === 'lethal') j0--;
-            j0++;
-            if (end.end === 'death' && j0 <= n - 2 && !avoidable(snap, keysAt, j0 + 1, k))
-              r.doomed.push(`${tag}: cross from ${j0 + 1}`);
+            const x0 = s0.hero.x + HERO.w / 2;
+            const way = Math.sign(end.at.x - x0) || s0.hero.facing;
+            for (let d = 0; d < DEVICES.length; d++) {
+              const [name] = DEVICES[d];
+              if (ends[d].has(sig) || inFrame(snap.ms[d], end.at)) continue;
+              ends[d].add(sig);
+              const t = r[name];
+              t.costly++;
+              if (end.end === 'heart') t.hearts++;
+              else t.deaths++;
+              const tag = `${level.id} ${s0.heroId} ${name} step ${snap.f} (${x0.toFixed(1)}, ${s0.hero.y.toFixed(1)}), keys changed after ${k}: ${dir} ${jump ? 'jump' : '-'} → ${end.end} ${end.cause} at (${end.at.x.toFixed(1)}, ${end.at.y.toFixed(1)}) after ${n}`;
+              let seen = -1;
+              for (let i = 0; i < n && seen < 0; i++)
+                if (inFrame(frames[d][i], end.at)) seen = i + 1;
+              // (2) The landing in the frame 0.25 s before the contact (upright phones).
+              if (name === 'portrait' && (seen < 0 || seen > n - LAND_SEEN))
+                t.late.push(`${tag}: landing in frame at ${seen < 0 ? 'never' : seen}`);
+              if (end.end !== 'death') continue;
+              // The danger: where the hero meets it, or the mouth of a pit into the void.
+              const danger = end.cause === 'void' ? mouth(s0, end.at.x, s0.hero.y) : end.at;
+              let shown = -1;
+              for (let i = 0; i < n && shown < 0; i++)
+                if (inFrame(frames[d][i], danger)) shown = i + 1;
+              // (3) Told by a taped rim at take-off, or avoidable once the danger shows.
+              if (tapedRim(edges, snap, snap.ms[d], way, { x: end.at.x, cause: end.cause }))
+                t.taped++;
+              else if (shown < 0 || !avoidable(snap, keysAt, route, shown, k))
+                t.doomed.push(
+                  `${tag}: no tape in view, danger in frame at ${shown < 0 ? 'never' : shown}`,
+                );
+            }
           }
     }
     return r;
   }
   /**
-   * Whether a death, its red cross shown from step `from`, can still be avoided from there:
-   * the route's own keys (when they still hold there), or the flight's keys for a while
-   * (0 to 20 steps), then any direction (or none) with jump held, let go, or pressed again
-   * (a double jump left).
+   * Whether a death can still be avoided from step `from` of its flight (the step its
+   * danger came into the frame): the route's own keys, the flight's keys for a while (0 to
+   * 20 steps), then any direction (or none) with jump held, let go, or pressed again (a
+   * double jump left).
    * @param {Snap} snap @param {(j: number) => import('../src/game/sim.js').Input} keysAt
+   * @param {(j: number) => import('../src/game/sim.js').Input} route
    * @param {number} from @param {number} k Steps of the route's keys in the flight.
    */
-  function avoidable(snap, keysAt, from, k) {
+  function avoidable(snap, keysAt, route, from, k) {
     const at = structuredClone(snap.s);
     for (let j = 1; j <= from; j++) step(at, keysAt(j));
     /** @type {Array<(i: number) => import('../src/game/sim.js').Input>} */
     const tries = [];
-    if (from <= k) tries.push((i) => keysAt(from + 1 + i));
+    // Still on the route's keys there: the route itself goes on (it wins).
+    if (from <= k) tries.push((i) => route(from + 1 + i));
     for (const wait of [0, 3, 6, 10, 15, 20])
       for (const dir of [-1, 0, 1])
         for (const jump of ['hold', 'free', 'press'])
@@ -1371,7 +1447,7 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
   }
   /** @type {Map<number, Record<'kevin'|'charline', ReturnType<typeof costly>>>} */
   const judged = new Map();
-  /** Both heroes' costly jumps for a stage, judged once for its three tests. @param {number} index */
+  /** Both heroes' costly jumps for a stage, judged once for its tests. @param {number} index */
   function stageCostly(index) {
     let r = judged.get(index);
     if (!r) {
@@ -1382,15 +1458,14 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
     }
     return r;
   }
+
   /**
-   * GP-5 (3), still open, measured at the commit of the test: the red cross shows on the
-   * very step a key let go seals the fall, too late to be avoided.
+   * GP-5 (3), still open, measured at the commit of the test. None since tour 15: the
+   * roof's Héliport gondola (Charline off its foot, falling short of the pillar at x 194)
+   * now rises beside a one-tile ledge whose taped rim is in an upright frame at take-off.
    * @type {Record<string, string>}
    */
-  const DOOMED = {
-    rooftop:
-      'Charline 2 of 40: jump let go at the top of the double jump to the pillar at x 194, the fall into the void sealed on that step',
-  };
+  const DOOMED = {};
 
   /**
    * Still open (GP-5), measured at the commit of the test (blind jumps / jumps). PC: a
@@ -1401,29 +1476,36 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
    * @type {Record<string, {pc?: string, kevin?: string, charline?: string}>}
    */
   const OPEN = {
-    // Tour 15, new Parking (DF-14): Charline's van → vacuum bounce → x 63.5 chain is 11.6
-    // tiles long, past a PC view's lead and half-width (9 tiles) at take-off; Kévin's are
-    // 4 tiles from a standstill, 0.02 to 0.3 tile past the upright edge (and a bounce).
-    parking: { pc: 'Charline 1/42', kevin: '7/57, 12 %', charline: '20/42, 48 %' },
+    // Tour 15, new Parking (DF-14): Kévin's are 4 tiles from a standstill, 0.02 to 0.3 tile
+    // past the upright edge (and a bounce). (PC, GP-13: Charline's van → vacuum → x 63.5
+    // chain, 11.6 tiles, is in view since a wide screen leads a runner too.)
+    parking: { kevin: '7/57, 12 %', charline: '20/42, 48 %' },
     lcp7: { charline: '23/44, 52 %' },
     ts: { kevin: '23/227, 10.1 %', charline: '26/182, 14 %' },
     copil: { kevin: '12/62, 19 %', charline: '24/47, 51 %' },
-    rooftop: { pc: 'Kévin 1/150, Charline 2/148', kevin: '25/150, 17 %', charline: '41/148, 28 %' },
+    rooftop: { kevin: '22/149, 15 %', charline: '44/192, 23 %' },
     intercontrat: { kevin: '11/61, 18 %', charline: '22/38, 58 %' },
     pause: { charline: '23/49, 47 %' },
-    seminaire: { pc: 'Charline 1/47', charline: '32/47, 68 %' },
+    seminaire: { charline: '32/47, 68 %' },
   };
 
-  it('judges over a hundred costly jumps out of an upright frame, hearts and deaths (GP-5)', () => {
+  it('judges over a hundred costly jumps out of the frame, hearts and deaths, upright and PC (GP-5)', () => {
     let hearts = 0,
-      deaths = 0;
+      deaths = 0,
+      pc = 0,
+      taped = 0;
     for (let i = 0; i < LEVELS.length; i++)
       for (const r of Object.values(stageCostly(i))) {
-        hearts += r.hearts;
-        deaths += r.deaths;
+        hearts += r.portrait.hearts;
+        deaths += r.portrait.deaths;
+        pc += r.pc.costly;
+        taped += r.portrait.taped + r.pc.taped;
       }
-    expect(hearts, `${hearts} hearts, ${deaths} deaths`).toBeGreaterThan(10);
-    expect(deaths, `${hearts} hearts, ${deaths} deaths`).toBeGreaterThan(100);
+    const all = `${hearts} hearts, ${deaths} deaths upright, ${pc} on a PC, ${taped} off a taped rim`;
+    expect(hearts, all).toBeGreaterThan(10);
+    expect(deaths, all).toBeGreaterThan(100);
+    expect(pc, all).toBeGreaterThan(20);
+    expect(taped, all).toBeGreaterThan(20);
   }, 3_600_000);
 
   LEVELS.forEach((level, index) => {
@@ -1455,32 +1537,27 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
         time,
       );
       it(
-        'never tells « safe » before a heart or a death, on the costly jumps out of an upright frame (GP-5 1)',
+        'shows the landing of every costly jump out of an upright frame 0.25 s before the contact (GP-5 2)',
         () => {
           for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
-            const r = stageCostly(index)[hero];
-            expect(r.lies, `${hero}: ${r.costly} costly jumps`).toEqual([]);
-          }
-        },
-        time,
-      );
-      it(
-        'shows the mark within 0.1 s and the landing 0.25 s before the contact, on all of them (GP-5 2)',
-        () => {
-          for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
-            const r = stageCostly(index)[hero];
+            const r = stageCostly(index)[hero].portrait;
             expect(r.late, `${hero}: ${r.costly} costly jumps`).toEqual([]);
           }
         },
         time,
       );
       (DOOMED[level.id] ? it.fails : it)(
-        `leaves every red cross avoidable in the air (GP-5 3)${DOOMED[level.id] ? ` (open: ${DOOMED[level.id]})` : ''}`,
+        `starts every deadly jump out of the frame from a taped rim in view, or leaves it avoidable once its danger shows, upright and PC (GP-5 3)${DOOMED[level.id] ? ` (open: ${DOOMED[level.id]})` : ''}`,
         () => {
-          for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
-            const r = stageCostly(index)[hero];
-            expect(r.doomed, `${hero}: ${r.deaths} deadly jumps`).toEqual([]);
-          }
+          const doomed = [];
+          const counts = [];
+          for (const hero of /** @type {const} */ (['kevin', 'charline']))
+            for (const name of /** @type {const} */ (['portrait', 'pc'])) {
+              const r = stageCostly(index)[hero][name];
+              doomed.push(...r.doomed);
+              counts.push(`${hero} ${name}: ${r.deaths} deadly jumps, ${r.taped} taped`);
+            }
+          expect(doomed, counts.join('; ')).toEqual([]);
         },
         time,
       );

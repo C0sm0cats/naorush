@@ -117,7 +117,7 @@ describe('landing probe (IN-28)', () => {
 
   it('reads the keys as the game holds them: a jump let go too short shows the cross (RV-19)', () => {
     // Running to the rim and jumping, « droite » let go 4 to 24 steps into the jump: the
-    // simulation brakes in the air and drops into the cables. The probe, as drawLanding
+    // simulation brakes in the air and drops into the cables. The probe, as the game
     // calls it (no argument), says so; still holding « droite », the far side is reached.
     for (const hero of /** @type {const} */ (['kevin', 'charline']))
       for (const release of [4, 8, 12, 16, 20, 24, Infinity]) {
