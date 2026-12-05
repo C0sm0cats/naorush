@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CAMPAIGN, LEVELS, ROOM_W } from '../src/data/levels/index.js';
 import { createSim, step } from '../src/game/sim.js';
 import { solve } from '../src/game/solver.js';
-import { bot, stageDeaths } from './kit/bot.js';
+import { bot, playSlices, slicePlan, stageDeaths } from './kit/bot.js';
 import { CLUMSY, curveFaults, loadStage, placeAt, stageOf } from './kit/index.js';
 import { LEAD, witness } from './kit/witness.js';
 import { fill, input, room, sim } from './mechanics-kit.js';
@@ -223,6 +224,65 @@ describe('death witness (ST-4, IN-16)', () => {
       expect(d.ok).toBe(d.seen.pc && d.seen.portrait && d.warned !== false);
       expect(d.link).toBe(`?stage=${index}&room=${d.room}&hero=k&freeze=1`);
     }
+  });
+});
+
+describe('no death unseen on an upright phone (GP-5 4)', () => {
+  // The death map in a blocking test, kept fast: the bot plays every stage room by room
+  // (tests/kit/bot.js playSlices, the duels left out as in stageDeaths) along the routes
+  // kept for the camera (tests/camera-routes.json: never the solver, which takes minutes
+  // and half a gigabyte on the roof), both heroes, with fixed seeds, the witness riding
+  // along. Every death must have been seen on an upright phone (the cause in frame 0.4 s
+  // before, the void by its rim or the red cross). About three minutes a seed.
+  const SEEDS = [1, 2];
+  const KEYS = /** @type {const} */ (['left', 'right', 'up', 'down', 'jump', 'fire']);
+  const ROUTES = /** @type {Record<string, string>} */ (
+    JSON.parse(readFileSync(new URL('./camera-routes.json', import.meta.url), 'utf8'))
+  );
+  /** @param {string} route */
+  const inputsOf = (route) =>
+    route.split(' ').flatMap((r) => {
+      const [bits, n] = r.split('*').map(Number);
+      const keys = input(Object.fromEntries(KEYS.map((k, i) => [k, Boolean(bits & (1 << i))])));
+      return Array.from({ length: n }, () => keys);
+    });
+  let total = 0;
+  let stages = 0;
+
+  LEVELS.forEach((level, index) => {
+    it(`${level.id}: every death of the bot seen on an upright phone`, () => {
+      const arena = level.boss ? Math.floor(level.boss.arena[0] / ROOM_W) : Infinity;
+      /** @type {string[]} */
+      const unseen = [];
+      for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
+        const route = ROUTES[`${level.id} ${hero}`];
+        expect(route, `${level.id} ${hero}: a kept route`).toBeTruthy();
+        const slices = slicePlan(createSim(level, hero), inputsOf(route)).filter(
+          (sl) => sl.room < arena,
+        );
+        for (const seed of SEEDS) {
+          const { seen } = playSlices(slices, {
+            reaction: 0.12,
+            jitter: 2,
+            maxNodes: 60000,
+            searchBudget: 150000,
+            maxRetries: 8,
+            seed: seed * 1000,
+            watch: () => witness(level, { stage: index }),
+          });
+          total += seen.length;
+          for (const d of seen)
+            if (!d.seen.portrait) unseen.push(`${hero} seed ${seed}: ${d.cause} ${d.link}`);
+        }
+      }
+      stages++;
+      expect(unseen).toEqual([]);
+    }, 1_800_000);
+  });
+
+  it('measures something: deaths over the stages', () => {
+    // Fewer stages when filtered: only a full pass counts the deaths.
+    if (stages === LEVELS.length) expect(total).toBeGreaterThanOrEqual(10);
   });
 });
 

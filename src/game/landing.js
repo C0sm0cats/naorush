@@ -1,11 +1,14 @@
 import { APEX_BAND, APEX_GRAVITY, HURT_FALL, LIP, MAX_FALL } from './sim.js';
+import { HARDCORE_TRAPS, warnSpan } from './traps.js';
 import { DT, GRAVITY, HERO, TILE, blocked, inCables, solid, tileAt } from './world.js';
 
 /**
  * IN-28, GP-10 « Point de chute »: where the current jump or fall will end, and what
  * that costs, read before it happens. A pure probe: it replays the hero's flight on its
  * own few numbers (the sim's rules for gravity, walls, ledges, lifts, cables and the
- * void), never touching the simulation, never allocating.
+ * void), never allocating; the simulation is left as it was found (GP-5: the tiles of
+ * loose slabs that give way during the flight are emptied while it is followed, then
+ * put back).
  *
  * The flight rules mirror `step()` of sim.js; `tests/landing.test.js` and
  * `tests/feel.test.js` hold the probe to the real simulation, so a change there that is
@@ -33,6 +36,15 @@ export const FLIGHT = Object.freeze({
    * side while walking or in coyote time, is stepped onto (GP-9).
    */
   deckStep: 0.5,
+  /**
+   * traps.js LOOSE_DELAY and HIDDEN_DELAY (not exported, GP-5): a shaking loose slab, or
+   * a cracked hidden trapdoor, gives way this long after its crack.
+   */
+  loose: 0.45,
+  trapdoor: 0.55,
+  /** traps.js WOBBLE and a rolling chair's speed (GP-5: a chair cracks the slabs it rolls over). */
+  wobble: 0.45,
+  chairRoll: 6.5,
 });
 
 export const LANDING = Object.freeze({
@@ -64,6 +76,15 @@ export const LANDED = {
 
 /** Lifts of the stage, gathered once per probe (indices into sim.things). */
 const LIFTS = new Int32Array(32);
+/**
+ * GP-5: shaking loose slabs (and cracked trapdoors), gathered once per probe: their tile,
+ * what it held, and the probe step from which it is gone (its tile emptied, `lent`).
+ */
+const SLABS = 32;
+const SLAB_TILE = new Int32Array(SLABS);
+const SLAB_WAS = new Int32Array(SLABS);
+const SLAB_GONE = new Int32Array(SLABS);
+const SLAB_LENT = new Uint8Array(SLABS);
 
 /** @param {typeof LANDED} out @param {LandingCost} cost @param {LandingKind} kind @param {number} x @param {number} y @param {number} fall @param {number} feet @param {number} n */
 function settle(out, cost, kind, x, y, fall, feet, n) {
@@ -136,6 +157,115 @@ const PROBE_BOX = { x: 0, y: 0 };
  * @returns {typeof LANDED}
  */
 export function landingProbe(s, dir, jump, down, out = LANDED) {
+  // GP-5: the slabs already shaking give way during the flight, as in step() (a jump off
+  // a loose slab and back), and so do those a rolling chair will crack on its way.
+  let ns = 0;
+  for (let i = 0; i < s.things.length && ns < SLABS; i++) {
+    const t = s.things[i];
+    if (t.kind === 'loose' && t.state === 'shaking' && t.alive !== false)
+      ns = slabGoes(s, t, t.t, 0, ns);
+  }
+  for (let i = 0; i < s.things.length && ns < SLABS; i++) {
+    const c = s.things[i];
+    if (c.kind !== 'chair' || c.alive === false) continue;
+    if (c.state !== 'rolling' && c.state !== 'wobble') continue;
+    if (Math.abs(c.x - s.hero.x) > CHAIR_NEAR) continue;
+    ns = chairPath(s, c, i, ns);
+  }
+  if (ns === 0) return flight(s, dir, jump, down, out, 0);
+  try {
+    return flight(s, dir, jump, down, out, ns);
+  } finally {
+    for (let k = 0; k < ns; k++) if (SLAB_LENT[k]) s.tiles[SLAB_TILE[k]] = SLAB_WAS[k];
+  }
+}
+
+/** Rolling chairs farther than this (tiles) from the hero are not followed (GP-5). */
+const CHAIR_NEAR = 16;
+
+/**
+ * GP-5: a loose slab (or hidden trapdoor) `t` that started shaking: its tile is emptied
+ * from the probe step after the one its clock passes its span (step() empties it at the
+ * end of that step). Its clock reads `clock` now and first ticks at probe step `from` + 1.
+ * @param {Sim} s @param {import('./world.js').Thing} t @param {number} clock
+ * @param {number} from @param {number} ns Slabs gathered so far. @returns {number}
+ */
+function slabGoes(s, t, clock, from, ns) {
+  if (ns >= SLABS) return ns;
+  const span = warnSpan(s, t.hidden ? FLIGHT.trapdoor : FLIGHT.loose);
+  const inc = s.hardcore ? DT * HARDCORE_TRAPS : DT;
+  let m = from;
+  do {
+    clock += inc;
+    m++;
+  } while (!(clock > span) && m < 2 * LANDING.steps);
+  SLAB_GONE[ns] = m + 1;
+  SLAB_TILE[ns] = t.x + Math.round(t.y) * s.w;
+  SLAB_WAS[ns] = s.tiles[SLAB_TILE[ns]];
+  SLAB_LENT[ns] = 0;
+  return ns + 1;
+}
+
+/**
+ * GP-5: the way of a rolling chair (or a wobbling one, about to roll) over the probe's
+ * steps, as traps.js stepChair moves it (its weight on the slab under it each step, then
+ * on until a wall or an edge; a body in its way is not foreseen, so a slab may be told
+ * gone that stays: a cautious error); every idle loose slab it will crack is gathered.
+ * @param {Sim} s @param {import('./world.js').Thing} c @param {number} ci Its index in
+ *   s.things (a slab listed after it ticks in the same step). @param {number} ns
+ * @returns {number}
+ */
+function chairPath(s, c, ci, ns) {
+  const inc = s.hardcore ? DT * HARDCORE_TRAPS : DT;
+  let wobble = c.state === 'wobble' ? warnSpan(s, FLIGHT.wobble) : Infinity;
+  let vx = c.state === 'rolling' ? (c.vx ?? 0) : 0;
+  let x = c.x,
+    clock = c.t;
+  const row = c.y - 1;
+  for (let n = 1; n <= LANDING.steps && ns < SLABS; n++) {
+    clock += inc;
+    const col = Math.floor(x);
+    if (tileAt(s, col, row) === TILE.LOOSE) ns = cracked(s, col, row, n, ci, ns);
+    if (vx === 0) {
+      if (!(clock > wobble)) continue;
+      vx = (c.dir ?? 1) * FLIGHT.chairRoll;
+      wobble = Infinity;
+      continue;
+    }
+    const nx = x + vx * DT;
+    const front = Math.floor(nx + Math.sign(vx) * 0.32);
+    if (solid(s, front, Math.floor(c.y + 0.4)) || !solid(s, front, Math.floor(c.y) - 1)) break;
+    x = nx;
+  }
+  return ns;
+}
+
+/**
+ * GP-5: the idle loose slab at (`col`, `row`), weighed at probe step `n` by the thing at
+ * index `ci`, gathered with the step it goes (once).
+ * @param {Sim} s @param {number} col @param {number} row @param {number} n
+ * @param {number} ci @param {number} ns @returns {number}
+ */
+function cracked(s, col, row, n, ci, ns) {
+  const at = col + row * s.w;
+  for (let k = 0; k < ns; k++) if (SLAB_TILE[k] === at) return ns;
+  for (let i = 0; i < s.things.length; i++) {
+    const t = s.things[i];
+    if (t.kind !== 'loose' || t.x !== col || Math.round(t.y) !== row) continue;
+    if (t.state !== 'idle') return ns;
+    // Its clock starts at 0 on step n, and ticks in that same step when it comes later.
+    return slabGoes(s, t, 0, i > ci ? n - 1 : n, ns);
+  }
+  return ns;
+}
+
+/**
+ * The flight of {@link landingProbe}, `ns` slabs gathered in SLAB_*.
+ * @param {Sim} s @param {number | undefined} dir @param {boolean | undefined} jump
+ * @param {boolean | undefined} down @param {typeof LANDED} out @param {number} ns
+ * @returns {typeof LANDED}
+ */
+function flight(s, dir, jump, down, out, ns) {
   const hero = s.hero;
   const st = s.stats;
   const feet = hero.y;
@@ -163,6 +293,12 @@ export function landingProbe(s, dir, jump, down, out = LANDED) {
   for (let i = 0; i < s.things.length && nl < LIFTS.length; i++)
     if (s.things[i].kind === 'lift') LIFTS[nl++] = i;
   for (let n = 1; n <= LANDING.steps; n++) {
+    // GP-5: slabs gone by this step.
+    for (let k = 0; k < ns; k++)
+      if (!SLAB_LENT[k] && n >= SLAB_GONE[k]) {
+        SLAB_LENT[k] = 1;
+        s.tiles[SLAB_TILE[k]] = TILE.EMPTY;
+      }
     // Horizontal control, as in step().
     const target = d * st.run;
     const turning = d !== 0 && vx * d < 0;
@@ -233,7 +369,15 @@ export function landingProbe(s, dir, jump, down, out = LANDED) {
       }
     } else if (vy < 0) {
       y = Math.floor(ny) + 1;
-      if (air) return settle(out, cost(s, top - y, n), 'floor', x, y, top - y, feet, n);
+      if (air) {
+        // GP-5: a landing against live cables (the rim of a pit) is the cables' (step()
+        // checks them once the feet are down).
+        PROBE_BOX.x = x;
+        PROBE_BOX.y = y;
+        if (inCables(s, PROBE_BOX))
+          return settle(out, 'lethal', 'cables', x, cablesTop(s), top - y, feet, n);
+        return settle(out, cost(s, top - y, n), 'floor', x, y, top - y, feet, n);
+      }
       vy = 0;
     } else {
       y = Math.floor(ny + HERO.h - 1e-6) - HERO.h - 1e-4;

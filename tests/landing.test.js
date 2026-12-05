@@ -282,6 +282,108 @@ describe('landing probe (IN-28)', () => {
   });
 });
 
+describe('what changes under the flight (GP-5)', () => {
+  /**
+   * What the simulation does from here with the keys held: 'safe', 'heart', 'lethal', or
+   * 'blow' (hit or pushed on the way: not a landing).
+   * @param {Sim} s @param {import('./mechanics-kit.js').Input} keys
+   */
+  function outcome(s, keys) {
+    for (let i = 0; i < 300; i++) {
+      step(s, keys);
+      if (s.events.some((e) => e.type === 'death')) return 'lethal';
+      if (s.events.some((e) => e.type === 'hardland')) return 'heart';
+      if (s.events.some((e) => e.type === 'hurt' || e.type === 'bump')) return 'blow';
+      if (s.hero.state !== 'air') return 'safe';
+    }
+    return 'none';
+  }
+
+  it('lets a slab the hero jumped off give way before the landing, as the simulation does', () => {
+    // Three loose slabs over live cables; the hero stands on the middle one, then jumps.
+    const def = room(20, [...fill('-', 8, 10, 2, 2), ...fill('^', 8, 10, 1, 1)]);
+    for (const hero of /** @type {const} */ (['kevin', 'charline']))
+      for (const dir of [0, 1]) {
+        const s = sim(def, hero);
+        Object.assign(s.hero, { x: 9.5 - HERO.w / 2, y: 3, state: 'ground', facing: 1 });
+        step(s, IDLE);
+        expect(s.things.find((t) => t.kind === 'loose' && t.x === 9)?.state).toBe('shaking');
+        const keys = input({ jump: true, right: dir > 0 });
+        step(s, keys);
+        expect(s.hero.state).toBe('air');
+        const told = landingProbe(s).cost;
+        expect(told, `${hero} ${dir}`).toBe(outcome(s, keys));
+        // A straight jump comes down where the slab was: the cables.
+        if (dir === 0) expect(told).toBe('lethal');
+      }
+  });
+
+  it('leaves the tiles as it found them', () => {
+    const s = sim(room(20, [...fill('-', 8, 10, 2, 2), ...fill('^', 8, 10, 1, 1)]));
+    Object.assign(s.hero, { x: 9.5 - HERO.w / 2, y: 3, state: 'ground', facing: 1 });
+    step(s, IDLE);
+    step(s, input({ jump: true }));
+    const before = s.tiles.slice();
+    landingProbe(s);
+    expect(s.tiles).toEqual(before);
+    expect(tileAt(s, 9, 2)).toBe(TILE.LOOSE);
+  });
+
+  it('reads live cables flush with a rim the hero lands on (the body over them)', () => {
+    // Cables flush with the floor at x 10: a landing with the middle of the hero over them,
+    // a foot on the floor beside, sends the hero back to the badge.
+    const def = room(20, [['^', 10, 2]]);
+    for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
+      const s = sim(def, hero);
+      Object.assign(s.hero, {
+        x: 10.2 - HERO.w / 2,
+        y: 7,
+        state: 'air',
+        fallFrom: 7,
+        vx: 0,
+        vy: 0,
+      });
+      const p = landingProbe(s, 0, false);
+      expect([p.cost, p.kind], hero).toEqual(['lethal', 'cables']);
+      expect(outcome(s, IDLE), hero).toBe('lethal');
+    }
+  });
+
+  it('foresees the slabs a rolling chair cracks on its way, as the simulation does', () => {
+    // A chair rolling right over three loose slabs above live cables; the hero comes down
+    // onto them from above, sooner or later.
+    const def = room(24, [['c', 9, 3], ...fill('-', 10, 15, 2, 2), ...fill('^', 10, 15, 1, 1)]);
+    const seen = new Set();
+    let n = 0;
+    for (const hero of /** @type {const} */ (['kevin', 'charline']))
+      for (let vy = -2; vy <= 8; vy += 1)
+        for (let col = 10; col <= 15; col++) {
+          const s = sim(def, hero);
+          const chair = /** @type {import('../src/game/world.js').Thing} */ (
+            s.things.find((t) => t.kind === 'chair')
+          );
+          Object.assign(chair, { state: 'rolling', vx: 6.5, t: 0 });
+          Object.assign(s.hero, {
+            x: col + 0.5 - HERO.w / 2,
+            y: 9,
+            state: 'air',
+            fallFrom: 9,
+            vx: 0,
+            vy,
+          });
+          const told = landingProbe(s, 0, false).cost;
+          const real = outcome(s, IDLE);
+          if (real === 'blow') continue;
+          n++;
+          seen.add(real);
+          expect(told, `${hero} vy ${vy} over ${col}`).toBe(real);
+        }
+    expect(n).toBeGreaterThan(80);
+    // Both: a landing before the chair cracks the slab, and one after it gave way.
+    expect([...seen].sort()).toEqual(['lethal', 'safe']);
+  });
+});
+
 /** A LevelView stand-in recording the items drawn. */
 function fakeView() {
   const cube = /** @type {any} */ ({ name: 'cube' });

@@ -61,6 +61,21 @@ const DROP_ZOOM = 1.25;
 const DROP_KEEP = 1.5;
 const DROP_KEEP_Y = 0.5;
 /**
+ * GP-5, upright phones: a drop just left behind (jumped over, walked back from) stays in
+ * view while the hero stands or comes back within REAR_KEEP tiles of the last spot it
+ * showed from (and REAR_MIN past it): REAR_BACK tiles of it, REAR_SPARE in from the side
+ * edge; a turn back at the far rim never walks the hero into cables the view had left
+ * out. A runner moving on keeps the usual lead; the hero's back keeps its EDGE_KEEP (AV-22).
+ */
+const REAR_KEEP = 2.5;
+const REAR_MIN = 0.3;
+const REAR_BACK = 1.5;
+const REAR_SPARE = 0.1;
+/** ...unless the hero moves on, away from it, faster than this (tiles/s)... */
+const REAR_AWAY = 1;
+/** ...or now stands on its bottom, or less than this above it (tiles). */
+const REAR_ABOVE = 0.5;
+/**
  * A ceiling panel about to fall near the hero (see world.js ceilingThreat) is framed
  * (JN-8): its middle is brought CEILING_SPARE tiles under the top edge of the view, the
  * hero's feet kept at most FEET_THREAT down the lower half (a little lower than
@@ -348,6 +363,9 @@ export class Camera {
     this.held = { drop: NaN, x: NaN, y: NaN };
     /** IN-39: the pull-back held for the flight under way (1: none). */
     this.pull = 1;
+    /** GP-5: the last spot a drop showed from, on an upright phone (NaN: none), and its bottom. */
+    this.rear = NaN;
+    this.rearDrop = NaN;
   }
 
   /** @param {number} x @param {number} y */
@@ -361,6 +379,7 @@ export class Camera {
     this.fx = NaN;
     this.held.x = NaN;
     this.pull = 1;
+    this.rear = NaN;
   }
 
   /**
@@ -407,6 +426,8 @@ export class Camera {
    *   hero standing on the highest ledge still jumps in full view below the HUD.
    */
   update(dt, aspect, focus, bounds) {
+    // GP-5: how fast the followed hero moved since the last frame (tiles/s, NaN: unknown).
+    const moved = dt > 0 ? (focus.x - this.fx) / dt : NaN;
     // Falls are measured on the followed hero only; a cut (respawn, a new framing) resets it.
     const follow = focus.visH === undefined && focus.facing !== 0;
     const peek = follow ? Math.sign(focus.peek ?? 0) : 0;
@@ -468,6 +489,23 @@ export class Camera {
     if (panel) {
       const side = (visH * aspect) / 2 - CEILING_SIDE;
       tx = Math.max(panel.x - side, Math.min(panel.x + side, tx));
+    }
+    // GP-5: an upright phone keeps a drop just left behind in view.
+    if (!follow || aspect >= 1 || peek) this.rear = NaN;
+    else if (focus.drop !== null && focus.drop !== undefined) {
+      this.rear = focus.x;
+      this.rearDrop = focus.drop;
+    } else if (!panel) {
+      const off = this.rear - focus.x;
+      // Only a hole behind: its bottom under the feet (not the floor now stood on).
+      const above = focus.y + pads - this.rearDrop > REAR_ABOVE;
+      if (!(Math.abs(off) <= REAR_KEEP) || !above) this.rear = NaN;
+      // Not while the hero runs on, away from it: the view leads them (GP-5).
+      else if (Math.abs(off) >= REAR_MIN && !(moved * Math.sign(off) < -REAR_AWAY)) {
+        const half = (visH * aspect) / 2 - REAR_SPARE;
+        const keep = this.rear + Math.sign(off) * REAR_BACK;
+        tx = off < 0 ? Math.min(tx, keep + half) : Math.max(tx, keep - half);
+      }
     }
     const k = 1 - Math.exp(-dt * FOLLOW_RATE);
     // On a long fall the camera also catches up faster, so the hero never sinks off the bottom.
