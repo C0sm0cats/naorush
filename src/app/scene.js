@@ -63,6 +63,18 @@ const RACK_GLOW = [0.3, 1.6, 1.2];
 const F1 = new Float32Array(16);
 const F2 = new Float32Array(16);
 
+/** AV-29: the hero's brightness on the dim beats of the blink after a hit. */
+export const HURT_DIM = 0.45;
+
+/**
+ * AV-29: hit, the hero blinks between full and {@link HURT_DIM} brightness (14 beats a
+ * second) while invulnerable, drawn every frame: never a frame without him.
+ * @param {{invuln: number, state: string}} h @param {number} t Clock (s).
+ * @returns {number} Brightness factor (1: as usual).
+ */
+export const hurtShade = (h, t) =>
+  h.invuln > 0 && h.state !== 'dead' && Math.floor(t * 14) % 2 === 0 ? HURT_DIM : 1;
+
 /** How far (tiles) from a fall into the void a post-it looks for floor on either side. */
 const NOTE_REACH = 12;
 
@@ -905,7 +917,6 @@ export class LevelView {
       hy = h.y + (h.ledge.y - h.y) * e;
       hx += h.facing * 0.55 * Math.max(0, e - 0.5) * 2;
     }
-    if (h.invuln > 0 && h.state !== 'dead' && Math.floor(t * 14) % 2 === 0) return;
     if (this.showcase) {
       // Title screen: both heroes pose, the chosen one in front (see title.js).
       title.draw(this.cast, sim.heroId, t, items, this.pool);
@@ -924,7 +935,9 @@ export class LevelView {
     // Body, face (neutral, effort, ouch, joy) and the throw/landing/take-off layers.
     const pose = heroLayers(heroPose(sim, t, this.still), sim, b);
     const turn = h.state === 'hang' || h.state === 'climb' ? 1.45 : 1.0;
-    const o = poseOptions(CAST[sim.heroId].scale, turn, 0.55);
+    const k = hurtShade(h, t);
+    const tint = k < 1 ? this.pool.tint(k, k, k) : undefined;
+    const o = poseOptions(CAST[sim.heroId].scale, turn, 0.55, tint);
     poseCharacter(this.cast[sim.heroId], hx, hy, 0, h.facing, pose, o, items, this.pool);
   }
 }

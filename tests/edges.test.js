@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { EdgeMarks, edgeAhead } from '../src/app/draw-edges.js';
+import { Camera } from '../src/app/camera.js';
+import { placeAt } from '../src/app/devlinks.js';
+import { EdgeMarks, LAYOUT, chevronAt, edgeAhead, rubaliseModel } from '../src/app/draw-edges.js';
+import { heroPose } from '../src/app/poses.js';
+import { CAST } from '../src/data/cast.js';
 import { LEVELS } from '../src/data/levels/index.js';
-import { HERO, TILE, createSim, step, tileAt } from '../src/game/sim.js';
-import { solid } from '../src/game/world.js';
+import { HERO, TILE, createSim, dropAhead, step, tileAt } from '../src/game/sim.js';
+import { ceilingThreat, solid } from '../src/game/world.js';
 import { lethalEdges, slabCover } from '../src/game/traps.js';
 import { EDGE_MODELS, RUBALISE, buildThings } from '../src/gfx/things.js';
-import { DrawPool } from '../src/gfx/characters.js';
+import { DrawPool, buildCharacter, poseCharacter, poseOptions } from '../src/gfx/characters.js';
 import { input, room, sim } from './mechanics-kit.js';
 
 /** @typedef {import('./mechanics-kit.js').Sim} Sim */
@@ -148,28 +152,209 @@ describe('IN-38 « Rubalise du vide »', () => {
     expect(items[0].mesh).toBe(marks.strong);
   });
 
-  it('stands up facing the screen, in front of the play plane, at the IN-38 height', () => {
+  it('stands up facing the screen, at the IN-38 height (the model before it is laid out)', () => {
     const b = EDGE_MODELS.edgeMarks([{ x: 10, y: 3, side: 1 }]);
-    let minZ = Infinity,
-      maxY = -Infinity,
+    let maxY = -Infinity,
       minX = Infinity,
       maxX = -Infinity;
     for (let i = 0; i < b.pos.length; i += 3) {
       minX = Math.min(minX, b.pos[i]);
       maxX = Math.max(maxX, b.pos[i]);
       maxY = Math.max(maxY, b.pos[i + 1]);
-      minZ = Math.min(minZ, b.pos[i + 2]);
     }
-    // On the floor's front edge, never in the hero's plane.
-    expect(minZ).toBeGreaterThan(0.8);
-    // Low: the chevron's top is the highest point, under the hero's hips.
+    // The chevron's top is the highest point; only its arm reaches past the rim, by a hair.
     expect(maxY).toBeLessThan(3 + RUBALISE.top + 0.06);
     expect(maxY).toBeGreaterThan(3 + RUBALISE.top - 0.01);
-    // On the floor, at the rim: only the chevron's arm reaches past it, by a hair.
     expect(maxX).toBeLessThan(10.1);
     expect(minX).toBeGreaterThan(10 - RUBALISE.far - 0.2);
-    expect(RUBALISE.tape).toBe(0.35);
+    // The chevron sits wholly above the cones: that is how rubaliseModel tells it apart.
+    expect(RUBALISE.tip - 0.05).toBeGreaterThan(RUBALISE.cone + 0.01);
   });
+});
+
+describe('JN-22 the rubalise never hides the hero at the rim', () => {
+  /** A rim on each side, 3 tiles up. */
+  const EDGES = [
+    { x: 10, y: 3, side: 1 },
+    { x: 14, y: 3, side: -1 },
+  ];
+
+  it('lays the cones and tape behind the hero, the chevron under the rim on the front face', () => {
+    for (const strong of [false, true]) {
+      const raw = EDGE_MODELS.edgeMarks(EDGES, strong);
+      const b = rubaliseModel(EDGES, strong);
+      expect(b.pos.length).toBe(raw.pos.length);
+      expect(b.mat.length).toBe(raw.mat.length);
+      let chevron = 0;
+      for (let i = 0; i < b.pos.length; i += 3) {
+        const [x, y, z] = [b.pos[i], b.pos[i + 1], b.pos[i + 2]];
+        if (z > 1) {
+          // The chevron: on the floor's front face (z 1.4), under its top, on the floor side.
+          chevron++;
+          expect(z).toBeGreaterThan(1.4);
+          expect(y).toBeLessThan(3 - 0.03);
+          expect(y).toBeGreaterThan(3 - 0.5);
+          expect(x < 10.05 || x > 13.95).toBe(true);
+          expect(x > 10 - 0.6 && x < 14 + 0.6).toBe(true);
+        } else {
+          // Cones and tape: behind the hero's plane, low (the tape at ankle height).
+          expect(z).toBeLessThan(-0.45);
+          expect(y).toBeLessThan(3 + RUBALISE.cone * LAYOUT.squat + 0.01);
+        }
+        expect(Number.isFinite(b.nrm[i] + b.nrm[i + 1] + b.nrm[i + 2])).toBe(true);
+      }
+      expect(chevron).toBeGreaterThan(0);
+      // The tape's top stays at the floor (≤ 0.3 tile), whichever cues are on.
+      const band = strong ? RUBALISE.bandStrong : RUBALISE.band;
+      expect((RUBALISE.tape + band / 2) * LAYOUT.squat).toBeLessThanOrEqual(0.3);
+    }
+    // The glow of the rim ahead sits on its chevron.
+    const [gx, gy, gz] = chevronAt(EDGES[0]);
+    expect(gx).toBeLessThan(10);
+    expect(gy).toBeLessThan(3);
+    expect(gz).toBeGreaterThan(1.4);
+  });
+
+  const casts = {
+    kevin: buildCharacter(gl, CAST.kevin),
+    charline: buildCharacter(gl, CAST.charline),
+  };
+  const SCREENS = {
+    pc: { aspect: 1280 / 720, lift: 0 },
+    portrait: { aspect: 412 / 915, lift: 1.1 },
+  };
+  // The audit's links (BACKLOG JN-22), each seen on both screens.
+  /** @type {Array<{stage: number, room: number, hero: 'kevin' | 'charline', what: string}>} */
+  const LINKS = [
+    { stage: 5, room: 1, hero: 'kevin', what: 'Intercontrat, la fosse' },
+    { stage: 1, room: 0, hero: 'charline', what: 'LCP7, bureau du DP' },
+    { stage: 7, room: 2, hero: 'charline', what: 'Séminaire, passerelle' },
+    { stage: 4, room: 8, hero: 'kevin', what: 'Toit, panneaux solaires' },
+  ];
+
+  /**
+   * Where the room audit puts the hero (scripts/captures.js spotsIn, first spot): the
+   * floor nearest the middle of the room.
+   * @param {Sim} s @param {number} room
+   */
+  function auditSpot(s, room) {
+    const at = (/** @type {number} */ c, /** @type {number} */ r) =>
+      r >= s.h ? 0 : r < 0 ? 1 : s.tiles[c + r * s.w];
+    const mid = room * 20 + 10;
+    for (let d = 0; d < 10; d++)
+      for (const c of [mid + d, mid - d - 1])
+        for (let r = 1; r < s.h; r++)
+          if ((at(c, r - 1) === 1 || at(c, r - 1) === 6) && !at(c, r) && !at(c, r + 1))
+            return { x: c + 0.2, y: r };
+    throw new Error(`no spot in room ${room}`);
+  }
+
+  /** @param {Float32Array} m @param {number} x @param {number} y @param {number} z */
+  const ndc = (m, x, y, z) => {
+    const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+    return [
+      (m[0] * x + m[4] * y + m[8] * z + m[12]) / w,
+      (m[1] * x + m[5] * y + m[9] * z + m[13]) / w,
+    ];
+  };
+  const box = () => ({
+    x0: Infinity,
+    x1: -Infinity,
+    y0: Infinity,
+    y1: -Infinity,
+    z0: Infinity,
+    z1: -Infinity,
+  });
+  /** @param {ReturnType<typeof box>} b @param {Float32Array} m @param {number} x @param {number} y @param {number} z */
+  const grow = (b, m, x, y, z) => {
+    const [sx, sy] = ndc(m, x, y, z);
+    b.x0 = Math.min(b.x0, sx);
+    b.x1 = Math.max(b.x1, sx);
+    b.y0 = Math.min(b.y0, sy);
+    b.y1 = Math.max(b.y1, sy);
+    b.z0 = Math.min(b.z0, z);
+    b.z1 = Math.max(b.z1, z);
+  };
+  /** @param {ReturnType<typeof box>} a @param {ReturnType<typeof box>} b */
+  const overlap = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
+  for (const L of LINKS)
+    for (const [screen, S] of Object.entries(SCREENS))
+      it(`keeps cones and chevron off ${L.hero} at ${L.what} (${screen})`, () => {
+        const s = createSim(LEVELS[L.stage], L.hero);
+        placeAt(s, L.room, auditSpot(s, L.room));
+        const h = s.hero;
+        const focus = {
+          x: h.x + HERO.w / 2,
+          y: h.y - S.lift,
+          facing: h.facing,
+          peek: 0,
+          drop: dropAhead(s),
+          ceiling: ceilingThreat(s),
+          pads: S.lift,
+          land: null,
+        };
+        const bounds = { w: s.w, h: s.h, sky: LEVELS[L.stage].theme === 'rooftop' ? 4 : 0 };
+        const cam = new Camera();
+        cam.snap(focus.x, focus.y);
+        let out = cam.update(1 / 60, S.aspect, focus, bounds);
+        for (let i = 0; i < 300; i++) out = cam.update(1 / 60, S.aspect, focus, bounds);
+        const m = out.viewProj;
+        // The hero's box: every part of the posed body, its 8 corners projected.
+        /** @type {import('../src/gfx/renderer.js').DrawItem[]} */
+        const parts = [];
+        const o = poseOptions(CAST[L.hero].scale, 1, 0.55);
+        poseCharacter(
+          casts[L.hero],
+          h.x + HERO.w / 2,
+          h.y,
+          0,
+          h.facing,
+          heroPose(s, 0, 0),
+          o,
+          parts,
+        );
+        const hero = box();
+        for (const it of parts) {
+          const bx = it.mesh.box;
+          if (!bx) continue;
+          for (const dx of [-1, 1])
+            for (const dy of [-1, 1])
+              for (const dz of [-1, 1]) {
+                const [x, y, z] = [bx[0] + dx * bx[3], bx[1] + dy * bx[4], bx[2] + dz * bx[5]];
+                const q = it.model;
+                grow(
+                  hero,
+                  m,
+                  q[0] * x + q[4] * y + q[8] * z + q[12],
+                  q[1] * x + q[5] * y + q[9] * z + q[13],
+                  q[2] * x + q[6] * y + q[10] * z + q[14],
+                );
+              }
+        }
+        // The rims around (the audit saw them at the hero's feet), as drawn.
+        const near = lethalEdges(s).filter(
+          (e) => Math.abs(e.x - h.x) < 4 && Math.abs(e.y - h.y) < 3,
+        );
+        expect(near.length, 'a rim near the audit spot').toBeGreaterThan(0);
+        for (const e of near) {
+          const b = rubaliseModel([e]);
+          const chevron = box();
+          const cones = box();
+          for (let i = 0; i < b.pos.length; i += 3) {
+            const [x, y, z] = [b.pos[i], b.pos[i + 1], b.pos[i + 2]];
+            grow(z > 1 ? chevron : cones, m, x, y, z);
+          }
+          const [gx, gy, gz] = chevronAt(e, [0, 0, 0]);
+          for (const d of [-0.09, 0.09]) grow(chevron, m, gx + d, gy + d, gz);
+          const tag = `${e.x},${e.y},${e.side}`;
+          // The chevron is under the feet, never across the hero.
+          expect(overlap(chevron, hero), `${tag}: chevron over the hero`).toBe(false);
+          // Cones and tape: clear of the hero, or wholly behind him (he is drawn over them).
+          if (overlap(cones, hero))
+            expect(cones.z1, `${tag}: cones in front of the hero`).toBeLessThan(hero.z0);
+        }
+      });
 });
 
 describe('IN-47 a slab that shows what it covers', () => {

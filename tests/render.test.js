@@ -3,10 +3,11 @@ import { drawPits, drawThing } from '../src/app/draw-things.js';
 import { bossPose, heroPose, idlePose } from '../src/app/poses.js';
 import { CAST } from '../src/data/cast.js';
 import { LEVELS } from '../src/data/levels/index.js';
-import { buildCharacter, poseCharacter } from '../src/gfx/characters.js';
+import { DrawPool, buildCharacter, poseCharacter } from '../src/gfx/characters.js';
 import { buildProps, propGeometry } from '../src/gfx/props.js';
 import { buildThings } from '../src/gfx/things.js';
 import { createSim } from '../src/game/sim.js';
+import { HURT_DIM, LevelView, hurtShade } from '../src/app/scene.js';
 
 /** A WebGL2 stand-in: every method is a no-op, every constant is 0. */
 const gl = /** @type {WebGL2RenderingContext} */ (
@@ -232,5 +233,63 @@ describe('rendering', () => {
     bossPose(b, 0, 1);
     b.state = 'convinced';
     expect(bossPose(b, 0, 1).pose).toEqual(bossPose(b, 0, 1, 'regionalDirector').pose);
+  });
+
+  it('draws the hit hero every frame, blinking dim and bright, never gone (AV-29)', () => {
+    const sim = createSim(LEVELS[4], 'kevin');
+    const pool = new DrawPool();
+    const hv = /** @type {any} */ (Object.create(LevelView.prototype));
+    Object.assign(hv, {
+      cast,
+      pool,
+      showcase: false,
+      landAt: -1,
+      jumpAt: -1,
+      throwAt: -1,
+      joyAt: -1,
+      drop: 0,
+      peak: 0,
+      still: 0,
+      beats: { land: -1, jump: -1, throw: -1, joy: -1, drop: 0 },
+    });
+    sim.hero.invuln = 1.4;
+    /** Items of the hero unhurt at `t`. @param {number} t */
+    const unhurt = (t) => {
+      const keep = sim.hero.invuln;
+      sim.hero.invuln = 0;
+      pool.reset();
+      /** @type {import('../src/gfx/renderer.js').DrawItem[]} */
+      const items = [];
+      hv.drawHero(items, sim, t);
+      sim.hero.invuln = keep;
+      return items.length;
+    };
+    let dim = 0;
+    let frames = 0;
+    for (let f = 0; sim.hero.invuln > 0; f++, frames++) {
+      const t = 3 + f / 60;
+      const parts = unhurt(t);
+      expect(parts).toBeGreaterThan(5);
+      pool.reset();
+      /** @type {import('../src/gfx/renderer.js').DrawItem[]} */
+      const items = [];
+      hv.drawHero(items, sim, t);
+      expect(items.length, `frame ${f}: the hero is drawn`).toBe(parts);
+      const k = hurtShade(sim.hero, t);
+      for (const it of items) {
+        const shade = it.tint ? Math.min(...it.tint) : 1;
+        expect(shade, `frame ${f}`).toBeGreaterThanOrEqual(0.4);
+        expect(shade).toBeCloseTo(k);
+      }
+      if (k < 1) dim++;
+      sim.hero.invuln = Math.max(0, 1.4 - (f + 1) / 60);
+    }
+    expect(frames).toBe(84);
+    // It still reads as a blink: about half the frames dim, none of them gone.
+    expect(dim).toBeGreaterThan(30);
+    expect(dim).toBeLessThan(54);
+    expect(HURT_DIM).toBeGreaterThanOrEqual(0.4);
+    // Over: no tint at all.
+    expect(hurtShade(sim.hero, 3)).toBe(1);
   });
 });

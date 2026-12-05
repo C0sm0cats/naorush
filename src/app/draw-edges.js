@@ -1,6 +1,7 @@
 import { HERO } from '../game/sim.js';
 import { lethalEdges, slabCover } from '../game/traps.js';
 import { RUBALISE, edgeMarks } from '../gfx/things.js';
+import { MeshBuilder } from '../gfx/geometry.js';
 import { Mesh } from '../gfx/renderer.js';
 import { multiply, rotationZ, translation } from '../gfx/mat4.js';
 import { WARN_RED, drawPrefs } from './draw-things.js';
@@ -34,6 +35,26 @@ const PULSE_REACH = 4;
 const PULSE_RISE = 1.5;
 /** Seconds per beat of that glow (slow: it calls, it does not alarm). */
 const PULSE_BEAT = 1.1;
+
+/**
+ * JN-22: where the rubalise stands, so it never hides the hero's legs at the rim. The
+ * cones and their tape go to the back of the floor, behind the hero's plane (z 0: he
+ * is drawn over them), squatter, the tape at ankle height; the chevron goes down onto
+ * the floor's front face (z 1.4), under the rim, pointing into the drop: below the
+ * feet of anyone standing there, and seen even from under a high floor.
+ */
+export const LAYOUT = Object.freeze({
+  /** Depth of the cones and tape, behind the hero's back. */
+  back: -0.6,
+  /** Their height, against RUBALISE (the tape's top at 0.29 tile, 0.25 without cues). */
+  squat: 0.7,
+  /** Depth of the chevron, just off the floor's front face. */
+  front: 1.42,
+  /** How far the chevron comes down: its top 0.07 tile under the floor's top. */
+  drop: 0.9,
+  /** How far back from the rim it moves (clear of the hands of a hero hanging there). */
+  aside: 0.16,
+});
 
 const E1 = new Float32Array(16);
 const T = new Float32Array(16);
@@ -72,6 +93,58 @@ function glowMesh(M, over, n) {
   return null;
 }
 
+/**
+ * The stage's rubalises as drawn (JN-22): RUBALISE's model, its chevrons moved onto
+ * the floor's front face and the rest behind the hero, per {@link LAYOUT}. A triangle
+ * all above the cones' tip is the chevron's.
+ * @param {ReadonlyArray<{x: number, y: number, side: number}>} edges
+ * @param {boolean} [strong] With the stronger cues option (« Repères renforcés »).
+ */
+export function rubaliseModel(edges, strong = false) {
+  const R = RUBALISE;
+  const L = LAYOUT;
+  const cut = R.cone + 0.01;
+  const out = new MeshBuilder();
+  for (const e of edges) {
+    const b = edgeMarks([e], strong);
+    const P = b.pos,
+      N = b.nrm;
+    for (let v = 0; v < P.length; v += 9) {
+      const chevron = P[v + 1] - e.y > cut && P[v + 4] - e.y > cut && P[v + 7] - e.y > cut;
+      for (let k = v; k < v + 9; k += 3) {
+        if (chevron) {
+          out.pos.push(P[k] - e.side * L.aside, P[k + 1] - L.drop, P[k + 2] + L.front - R.z);
+          out.nrm.push(N[k], N[k + 1], N[k + 2]);
+        } else {
+          out.pos.push(P[k], e.y + (P[k + 1] - e.y) * L.squat, P[k + 2] + L.back - R.z);
+          // A squashed surface leans its normal up (inverse transpose).
+          const nx = N[k],
+            ny = N[k + 1] / L.squat,
+            nz = N[k + 2];
+          const n = Math.hypot(nx, ny, nz) || 1;
+          out.nrm.push(nx / n, ny / n, nz / n);
+        }
+      }
+    }
+    out.col.push(...b.col);
+    out.mat.push(...b.mat);
+  }
+  return out;
+}
+
+const AT = [0, 0, 0];
+
+/**
+ * Where the chevron of the rim `e` glows (its middle), as drawn.
+ * @param {{x: number, y: number, side: number}} e @param {number[]} [out] Reused.
+ */
+export function chevronAt(e, out = AT) {
+  out[0] = e.x - e.side * (RUBALISE.near + LAYOUT.aside);
+  out[1] = e.y + (RUBALISE.tip + RUBALISE.top) / 2 - LAYOUT.drop;
+  out[2] = LAYOUT.front + 0.04;
+  return out;
+}
+
 /** Is a slab still lying in place, unshaken (drawn with its neighbours)? @param {Thing} th */
 const still = (th) => th.state === 'idle';
 
@@ -85,9 +158,9 @@ export class EdgeMarks {
     /** Every lethal rim of the stage (IN-38). */
     this.edges = lethalEdges(sim);
     /** The rubalises, plain and with « Repères renforcés ». @type {Mesh | null} */
-    this.mesh = this.edges.length ? new Mesh(gl, edgeMarks(this.edges).build()) : null;
+    this.mesh = this.edges.length ? new Mesh(gl, rubaliseModel(this.edges).build()) : null;
     /** @type {Mesh | null} */
-    this.strong = this.edges.length ? new Mesh(gl, edgeMarks(this.edges, true).build()) : null;
+    this.strong = this.edges.length ? new Mesh(gl, rubaliseModel(this.edges, true).build()) : null;
     this.w = sim.w;
     /** What each slab gives onto, by column + row × width of its place (IN-47). */
     this.over = new Uint8Array(sim.w * sim.h);
@@ -122,15 +195,8 @@ export class EdgeMarks {
       const e = edgeAhead(this.edges, sim);
       if (e) {
         const beat = drawPrefs.flash ? 0.5 + 0.5 * Math.sin((t * Math.PI * 2) / PULSE_BEAT) : 1;
-        items.push(
-          view.glow(
-            e.x - e.side * RUBALISE.near,
-            e.y + (RUBALISE.tip + RUBALISE.top) / 2,
-            RUBALISE.z + 0.04,
-            0.05 + 0.04 * beat,
-            WARN_RED,
-          ),
-        );
+        const [x, y, z] = chevronAt(e);
+        items.push(view.glow(x, y, z, 0.05 + 0.04 * beat, WARN_RED));
       }
     }
     this.drawSlabs(view, items, sim, t);
