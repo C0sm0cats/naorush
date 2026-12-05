@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawPits, drawThing } from '../src/app/draw-things.js';
+import { camView, drawPits, drawThing, edgeCue, watchCamera } from '../src/app/draw-things.js';
 import { bossPose, heroPose, idlePose } from '../src/app/poses.js';
 import { CAST } from '../src/data/cast.js';
 import { LEVELS } from '../src/data/levels/index.js';
@@ -121,6 +121,57 @@ describe('rendering', () => {
     expect(meshes(valve)).toContain(things.valve);
     expect(meshes({ ...valve, state: 'on' })).toContain(things.valveOn);
     expect(propGeometry('puddle').count).toBeGreaterThan(0);
+  });
+
+  it('announces an incoming projectile by ear only: no chevron at the screen edge', () => {
+    // A view 14 tiles wide around x 10: its right edge at x 17.
+    watchCamera(10, 5, 4 / Math.tan((15 * Math.PI) / 180), 7 / 4);
+    /** @type {number[]} */
+    const glows = [];
+    const ear = {
+      ...view,
+      glow: (/** @type {number} */ x) => {
+        glows.push(x);
+        return { mesh: things.key, model: new Float32Array(16) };
+      },
+    };
+    const sim = createSim(LEVELS[0], 'kevin');
+    try {
+      for (const kind of ['paper', 'invite', 'kpi', 'wave']) {
+        for (const cues of [false, true]) {
+          // 3 tiles out, flying in at 7 tiles/s: 0.43 s before it shows.
+          const th = /** @type {any} */ ({
+            kind,
+            x: 20,
+            y: 4,
+            vx: -7,
+            vy: 0,
+            state: 'fly',
+            t: 0.2,
+            alive: true,
+          });
+          Object.assign(edgeCue, { fresh: false, side: 0, kind: '', y: 0 });
+          glows.length = 0;
+          /** @type {any[]} */
+          const items = [];
+          drawThing({ ...ear, cues }, items, sim, th, 1.5);
+          // The main loop still gets its panned sound and its caption (main.js reads edgeCue).
+          expect(edgeCue, kind).toMatchObject({ fresh: true, side: 1, kind, y: 4 });
+          // Nothing drawn on screen: only the projectile itself, out at x 20.
+          const xs = [...items.map((it) => it.model[12]), ...glows];
+          expect(
+            xs.filter((x) => x < camView.x + camView.hw),
+            kind,
+          ).toEqual([]);
+          // Announced once per projectile.
+          edgeCue.fresh = false;
+          drawThing({ ...ear, cues }, [], sim, th, 1.6);
+          expect(edgeCue.fresh, kind).toBe(false);
+        }
+      }
+    } finally {
+      camView.on = false;
+    }
   });
 
   it('poses every character without errors', () => {

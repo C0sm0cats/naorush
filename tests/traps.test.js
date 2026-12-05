@@ -45,16 +45,7 @@ import {
   wetSpan,
   wetUnder,
 } from '../src/game/traps.js';
-import {
-  EDGE_MODELS,
-  FONT,
-  PIT,
-  PIT_MODELS,
-  SIGN_ROWS,
-  SIGN_TEXT,
-  SLAB_GLOW,
-} from '../src/gfx/things.js';
-import { rgb } from '../src/gfx/voxels.js';
+import { FONT, PIT, PIT_MODELS, SIGN_ROWS, SIGN_TEXT } from '../src/gfx/things.js';
 import { IDLE, fill, has, input, room, run, runUntil, sim, throwCr } from './mechanics-kit.js';
 
 /** @typedef {import('./mechanics-kit.js').Sim} Sim */
@@ -1608,8 +1599,8 @@ describe('the visio invitation and the wet floor read before they cost (JN-13, J
   });
 });
 
-describe('IN-47 a slab that shows what it covers', () => {
-  it('tints the cracks of a slab over cables red, over a step none', () => {
+describe('slabCover: what a slab gives onto', () => {
+  it('tells a slab over cables from one over a step', () => {
     // x 4: slab over cables; x 6: over a one-tile step; x 8: a slab over a slab over cables.
     const s = sim(
       room(14, [
@@ -1634,23 +1625,5 @@ describe('IN-47 a slab that shows what it covers', () => {
       open: true,
     });
     expect(slabCover(roof, { x: 4, y: 2 })).toBe('void');
-    // The glow: red over cables, night blue over the void, and lit (emissive).
-    const red = rgb(SLAB_GLOW.cables);
-    expect([(red >> 16) & 255, red & 255]).toEqual([255, 47]);
-    const blue = rgb(SLAB_GLOW.void);
-    expect(blue & 255).toBeGreaterThan((blue >> 16) & 255);
-    for (const cause of /** @type {const} */ (['cables', 'void'])) {
-      const b = EDGE_MODELS.slabGlow(cause, 1);
-      expect(b.mat.length).toBeGreaterThan(0);
-      // A part of it faces the screen on the slab's front edge (z 1.875), not only the top.
-      const front = [];
-      for (let i = 0; i < b.pos.length; i += 3) if (b.pos[i + 2] > 1.875) front.push(b.pos[i + 1]);
-      expect(front.length).toBeGreaterThan(0);
-      expect(Math.max(...front)).toBeLessThan(0);
-      // Different shapes, not only colours: zigzags over cables, chevrons over the void.
-      expect(b.mat.length).not.toBe(
-        EDGE_MODELS.slabGlow(cause === 'void' ? 'cables' : 'void', 1).mat.length,
-      );
-    }
   });
 });

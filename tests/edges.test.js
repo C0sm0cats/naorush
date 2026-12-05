@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Camera } from '../src/app/camera.js';
 import { placeAt } from '../src/app/devlinks.js';
-import { EdgeMarks, LAYOUT, chevronAt, edgeAhead, rubaliseModel } from '../src/app/draw-edges.js';
+import { EdgeMarks, LAYOUT, rubaliseModel } from '../src/app/draw-edges.js';
 import { heroPose } from '../src/app/poses.js';
 import { CAST } from '../src/data/cast.js';
 import { LEVELS } from '../src/data/levels/index.js';
@@ -100,6 +100,28 @@ describe('IN-38 « Rubalise du vide »', () => {
       expect(missing).toEqual([]);
       expect(extra).toEqual([]);
       expect(marked.size).toBe(lethal);
+      // Every one of them gets its cones and tape, as drawn.
+      const edges = lethalEdges(layout);
+      const b = rubaliseModel(edges);
+      const R = RUBALISE;
+      const top = R.cone * LAYOUT.squat;
+      const tape = R.tape * LAYOUT.squat;
+      const untaped = [];
+      for (const e of edges) {
+        let cones = 0,
+          ribbon = 0;
+        for (let i = 0; i < b.pos.length; i += 3) {
+          const [x, y] = [b.pos[i], b.pos[i + 1]];
+          if (Math.abs(y - e.y - top) < 1e-4) {
+            if (Math.abs(x - (e.x - e.side * R.near)) < 1e-4) cones |= 1;
+            if (Math.abs(x - (e.x - e.side * R.far)) < 1e-4) cones |= 2;
+          }
+          const across = (e.x - x) * e.side;
+          if (Math.abs(y - e.y - tape) < 0.06 && across > R.near && across < R.far) ribbon++;
+        }
+        if (cones !== 3 || ribbon < 4) untaped.push(`${e.x},${e.y},${e.side}`);
+      }
+      expect(untaped).toEqual([]);
     }, 60_000);
 
   it('is there from the first stage: the Parking has its cable pits taped off', () => {
@@ -128,7 +150,7 @@ describe('IN-38 « Rubalise du vide »', () => {
     expect(lethalEdges(sim(safe))).toEqual([]);
   });
 
-  it('draws every rubalise of a stage as one item, and glows the chevron of the rim ahead', () => {
+  it('draws every rubalise of a stage as one item, with no glow at the rim ahead', () => {
     const s = createSim(LEVELS[0], 'kevin');
     const marks = new EdgeMarks(gl, s);
     const view = fakeView();
@@ -136,16 +158,14 @@ describe('IN-38 « Rubalise du vide »', () => {
     if (!e) throw new Error('no rim dropping right');
     // Walking right towards it, two tiles short.
     Object.assign(s.hero, { x: e.x - 2 - HERO.w / 2, y: e.y, facing: 1, state: 'ground' });
-    expect(edgeAhead(marks.edges, s)).toBe(e);
     /** @type {import('../src/gfx/renderer.js').DrawItem[]} */
     const items = [];
     marks.draw(view, items, s, 0);
     expect(items[0].mesh).toBe(marks.mesh);
     expect(items[0].noShadow).toBe(true);
     expect(items.filter((it) => it.mesh === marks.mesh)).toHaveLength(1);
-    // Back turned to it: no glow.
-    s.hero.facing = -1;
-    expect(edgeAhead(marks.edges, s)).not.toBe(e);
+    // The red chevron's glow is gone, and no slab carries a mark: the rubalise alone.
+    expect(items).toHaveLength(1);
     // « Repères renforcés »: the thicker, hatched tape.
     items.length = 0;
     marks.draw({ ...view, cues: true }, items, s, 0);
@@ -162,13 +182,35 @@ describe('IN-38 « Rubalise du vide »', () => {
       maxX = Math.max(maxX, b.pos[i]);
       maxY = Math.max(maxY, b.pos[i + 1]);
     }
-    // The chevron's top is the highest point; only its arm reaches past the rim, by a hair.
-    expect(maxY).toBeLessThan(3 + RUBALISE.top + 0.06);
-    expect(maxY).toBeGreaterThan(3 + RUBALISE.top - 0.01);
-    expect(maxX).toBeLessThan(10.1);
+    // The cones' tips are the highest point (no chevron over them); nothing past the rim.
+    expect(maxY).toBeCloseTo(3 + RUBALISE.cone, 5);
+    expect(maxX).toBeLessThan(10);
     expect(minX).toBeGreaterThan(10 - RUBALISE.far - 0.2);
-    // The chevron sits wholly above the cones: that is how rubaliseModel tells it apart.
-    expect(RUBALISE.tip - 0.05).toBeGreaterThan(RUBALISE.cone + 0.01);
+  });
+
+  it('has no red chevron left, on any stage, plain or with « Repères renforcés »', () => {
+    expect(Object.keys(RUBALISE).sort()).toEqual(
+      ['band', 'bandStrong', 'cone', 'far', 'near', 'tape', 'z'].sort(),
+    );
+    for (const level of LEVELS) {
+      const edges = lethalEdges(createSim(level, 'kevin'));
+      for (const strong of [false, true]) {
+        const b = rubaliseModel(edges, strong);
+        const raw = EDGE_MODELS.edgeMarks(edges, strong);
+        // Same triangles as the model, every one under the cones' tips and behind the hero.
+        expect(b.pos.length).toBe(raw.pos.length);
+        let above = 0,
+          front = 0;
+        for (let i = 0; i < b.pos.length; i += 9) {
+          const e = edges[Math.floor(i / (b.pos.length / edges.length))];
+          const tip = e.y + RUBALISE.cone * LAYOUT.squat + 1e-4;
+          if (b.pos[i + 1] > tip && b.pos[i + 4] > tip && b.pos[i + 7] > tip) above++;
+          if (b.pos[i + 2] > 0 || b.pos[i + 5] > 0 || b.pos[i + 8] > 0) front++;
+        }
+        expect(above, `${level.id}: a triangle above the cones`).toBe(0);
+        expect(front, `${level.id}: a triangle in front of the hero`).toBe(0);
+      }
+    }
   });
 });
 
@@ -179,40 +221,23 @@ describe('JN-22 the rubalise never hides the hero at the rim', () => {
     { x: 14, y: 3, side: -1 },
   ];
 
-  it('lays the cones and tape behind the hero, the chevron under the rim on the front face', () => {
+  it('lays the cones and tape behind the hero, low', () => {
     for (const strong of [false, true]) {
       const raw = EDGE_MODELS.edgeMarks(EDGES, strong);
       const b = rubaliseModel(EDGES, strong);
       expect(b.pos.length).toBe(raw.pos.length);
       expect(b.mat.length).toBe(raw.mat.length);
-      let chevron = 0;
       for (let i = 0; i < b.pos.length; i += 3) {
-        const [x, y, z] = [b.pos[i], b.pos[i + 1], b.pos[i + 2]];
-        if (z > 1) {
-          // The chevron: on the floor's front face (z 1.4), under its top, on the floor side.
-          chevron++;
-          expect(z).toBeGreaterThan(1.4);
-          expect(y).toBeLessThan(3 - 0.03);
-          expect(y).toBeGreaterThan(3 - 0.5);
-          expect(x < 10.05 || x > 13.95).toBe(true);
-          expect(x > 10 - 0.6 && x < 14 + 0.6).toBe(true);
-        } else {
-          // Cones and tape: behind the hero's plane, low (the tape at ankle height).
-          expect(z).toBeLessThan(-0.45);
-          expect(y).toBeLessThan(3 + RUBALISE.cone * LAYOUT.squat + 0.01);
-        }
+        const [y, z] = [b.pos[i + 1], b.pos[i + 2]];
+        // Cones and tape: behind the hero's plane, low (the tape at ankle height).
+        expect(z).toBeLessThan(-0.45);
+        expect(y).toBeLessThan(3 + RUBALISE.cone * LAYOUT.squat + 0.01);
         expect(Number.isFinite(b.nrm[i] + b.nrm[i + 1] + b.nrm[i + 2])).toBe(true);
       }
-      expect(chevron).toBeGreaterThan(0);
       // The tape's top stays at the floor (≤ 0.3 tile), whichever cues are on.
       const band = strong ? RUBALISE.bandStrong : RUBALISE.band;
       expect((RUBALISE.tape + band / 2) * LAYOUT.squat).toBeLessThanOrEqual(0.3);
     }
-    // The glow of the rim ahead sits on its chevron.
-    const [gx, gy, gz] = chevronAt(EDGES[0]);
-    expect(gx).toBeLessThan(10);
-    expect(gy).toBeLessThan(3);
-    expect(gz).toBeGreaterThan(1.4);
   });
 
   const casts = {
@@ -280,7 +305,7 @@ describe('JN-22 the rubalise never hides the hero at the rim', () => {
 
   for (const L of LINKS)
     for (const [screen, S] of Object.entries(SCREENS))
-      it(`keeps cones and chevron off ${L.hero} at ${L.what} (${screen})`, () => {
+      it(`keeps cones and tape off ${L.hero} at ${L.what} (${screen})`, () => {
         const s = createSim(LEVELS[L.stage], L.hero);
         placeAt(s, L.room, auditSpot(s, L.room));
         const h = s.hero;
@@ -339,17 +364,10 @@ describe('JN-22 the rubalise never hides the hero at the rim', () => {
         expect(near.length, 'a rim near the audit spot').toBeGreaterThan(0);
         for (const e of near) {
           const b = rubaliseModel([e]);
-          const chevron = box();
           const cones = box();
-          for (let i = 0; i < b.pos.length; i += 3) {
-            const [x, y, z] = [b.pos[i], b.pos[i + 1], b.pos[i + 2]];
-            grow(z > 1 ? chevron : cones, m, x, y, z);
-          }
-          const [gx, gy, gz] = chevronAt(e, [0, 0, 0]);
-          for (const d of [-0.09, 0.09]) grow(chevron, m, gx + d, gy + d, gz);
+          for (let i = 0; i < b.pos.length; i += 3)
+            grow(cones, m, b.pos[i], b.pos[i + 1], b.pos[i + 2]);
           const tag = `${e.x},${e.y},${e.side}`;
-          // The chevron is under the feet, never across the hero.
-          expect(overlap(chevron, hero), `${tag}: chevron over the hero`).toBe(false);
           // Cones and tape: clear of the hero, or wholly behind him (he is drawn over them).
           if (overlap(cones, hero))
             expect(cones.z1, `${tag}: cones in front of the hero`).toBeLessThan(hero.z0);
@@ -357,9 +375,9 @@ describe('JN-22 the rubalise never hides the hero at the rim', () => {
       });
 });
 
-describe('IN-47 a slab that shows what it covers', () => {
+describe('slabCover agrees with the fall', () => {
   for (const [i, level] of LEVELS.entries())
-    it(`glows over cables or the void, and only there: ${i} ${level.id}`, () => {
+    it(`names cables or the void under a slab, and only there: ${i} ${level.id}`, () => {
       const layout = createSim(level, 'kevin');
       const s = bare(level);
       const wrong = [];
@@ -387,50 +405,39 @@ describe('IN-47 a slab that shows what it covers', () => {
       }
       expect(wrong).toEqual([]);
     }, 60_000);
+});
 
-  it('draws the glow with the slab: a row of still slabs in few items, a shaking one on its own', () => {
-    // Slabs at x 4–9 (y 2): over cables at x 4–8, over a floor at x 9.
-    const def = room(16, [
-      ...[4, 5, 6, 7, 8, 9].map((x) => /** @type {[string, number, number]} */ (['-', x, 2])),
-      ...[4, 5, 6, 7, 8].map((x) => /** @type {[string, number, number]} */ (['^', x, 1])),
-      ['S', 2, 3],
-    ]);
-    const s = sim(def);
-    const marks = new EdgeMarks(gl, s);
-    const view = fakeView();
-    /** @type {import('../src/gfx/renderer.js').DrawItem[]} */
-    const items = [];
-    marks.draw(view, items, s, 0);
-    const M = view.things;
-    expect(items.map((it) => it.mesh)).toEqual([M.slabCables4, M.slabCables]);
-    // The one at x 6 shakes: it is drawn on its own, the others around it.
-    const slab = s.things.find((t) => t.kind === 'loose' && t.x === 6);
-    if (!slab) throw new Error('no slab');
-    slab.state = 'shaking';
-    items.length = 0;
-    marks.draw(view, items, s, 0);
-    expect(items.map((it) => it.mesh)).toEqual([M.slabCables2, M.slabCables, M.slabCables2]);
+describe('no painted sign on a loose slab (tour 15)', () => {
+  it('has no slab glow model left', () => {
+    const names = Object.keys(buildThings(gl)).filter((k) => /^slab/i.test(k));
+    expect(names).toEqual([]);
+    expect(Object.keys(EDGE_MODELS)).toEqual(['edgeMarks']);
   });
 
-  it('keeps a hidden trapdoor secret until it shakes', () => {
-    const def = room(12, [
-      ['L', 5, 2],
-      ['^', 5, 1],
-      ['S', 2, 3],
-    ]);
-    const s = sim(def);
-    const marks = new EdgeMarks(gl, s);
-    const view = fakeView();
-    /** @type {import('../src/gfx/renderer.js').DrawItem[]} */
-    const items = [];
-    marks.draw(view, items, s, 0);
-    expect(items).toEqual([]);
-    const door = s.things.find((t) => t.kind === 'loose');
-    if (!door) throw new Error('no trapdoor');
-    door.state = 'shaking';
-    marks.draw(view, items, s, 0);
-    expect(items.map((it) => it.mesh)).toEqual([view.things.slabCables]);
-  });
+  for (const [i, level] of LEVELS.entries())
+    it(`draws nothing over any slab, still, shaking or falling, seen or hidden: ${i} ${level.id}`, () => {
+      const s = createSim(level, 'kevin');
+      const marks = new EdgeMarks(gl, s);
+      const view = fakeView();
+      const slabs = s.things.filter((th) => th.kind === 'loose');
+      // The slabs that give onto cables or the void are the ones that used to glow.
+      const deadly = slabs.filter((th) => slabCover(s, th));
+      const rubalise = new Set([marks.mesh, marks.strong]);
+      const extra = [];
+      for (const state of ['idle', 'shaking', 'falling'])
+        for (const cues of [false, true])
+          for (const th of deadly.length ? deadly : slabs) {
+            for (const k of slabs) k.state = 'idle';
+            th.state = state;
+            s.hero.x = th.x;
+            /** @type {import('../src/gfx/renderer.js').DrawItem[]} */
+            const items = [];
+            marks.draw({ ...view, cues }, items, s, 1.3);
+            for (const it of items)
+              if (!rubalise.has(it.mesh)) extra.push(`${th.x},${th.y} ${state}`);
+          }
+      expect(extra).toEqual([]);
+    });
 });
 
 /** A LevelView stand-in with the real models and a real pool. */
@@ -441,14 +448,5 @@ function fakeView() {
     things,
     pool,
     cues: false,
-    /** @param {number} x @param {number} y @param {number} z @param {number} size @param {number[]} color */
-    glow: (x, y, z, size, color) => {
-      const it = pool.take(things.key, undefined, color, true);
-      it.model[12] = x;
-      it.model[13] = y;
-      it.model[14] = z;
-      it.model[0] = size;
-      return it;
-    },
   };
 }

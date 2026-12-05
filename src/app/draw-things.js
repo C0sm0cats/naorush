@@ -299,9 +299,10 @@ function hatchFloor(view, x0, x1, y, z0, z1, t) {
 }
 
 // ---- Incoming projectiles -------------------------------------------------------------
-// A projectile flying in from beyond the screen edge shows a red chevron on that edge
-// for the last 0.6 s before it comes into view. The main loop tells where the camera
-// is (watchCamera()); edgeCue hands the sound side to whoever plays it.
+// A projectile flying in from beyond the screen edge is announced by ear, not by a
+// painted sign (tour 15): for the last 0.6 s before it comes into view, edgeCue hands
+// its side to the main loop (a panned sound and the « Projectile qui arrive » caption).
+// The main loop tells where the camera is (watchCamera()).
 
 /** The part of the z = 0 plane in view (on: watchCamera() has been called). */
 export const camView = { on: false, x: 0, y: 0, hw: 0, hh: 0 };
@@ -350,43 +351,24 @@ export const edgeCue = { fresh: false, side: 0, kind: '', y: 0 };
 const announced = new WeakSet();
 
 /**
- * The chevron on the screen edge for an incoming projectile, pointing the way it flies.
- * @param {import('./scene.js').LevelView} view @param {Thing} th @param {number} side
- * @param {number} t
- */
-function edgeArrow(view, th, side, t) {
-  const cam = camView;
-  const gap = Math.abs(th.x - cam.x) - cam.hw;
-  const near = 1 - Math.min(1, gap / (Math.abs(th.vx) * INCOMING));
-  const x = cam.x + side * (cam.hw - 0.55);
-  const y = Math.max(cam.y - cam.hh + 0.6, Math.min(cam.y + cam.hh - 0.9, th.y));
-  const pulse = 0.75 + 0.25 * Math.sin(t * 24);
-  const size = 0.32 + 0.14 * near;
-  const tint = pool.tint(WARN_RED[0] * pulse, WARN_RED[1] * pulse, WARN_RED[2] * pulse);
-  // '<' on the right edge, '>' on the left: it points where the projectile goes.
-  for (let k = -1; k <= 1; k += 2)
-    bar(view, x + side * size * 0.3, y + k * size * 0.32, 0.3, size, 0.07, k * side * 0.85, tint);
-  out.push(view.glow(x, y, 0.25, 0.18 + 0.08 * near, tint));
-  if (!announced.has(th)) {
-    announced.add(th);
-    edgeCue.fresh = true;
-    edgeCue.side = side;
-    edgeCue.kind = th.kind;
-    edgeCue.y = th.y;
-  }
-}
-
-/**
- * What a projectile adds to itself: the edge chevron while it is about to come into
- * view, and its hatched outline (« Repères renforcés »), `r` either side of it and
- * from `y0` to `y1` around its height.
+ * What a projectile adds to itself: while it is about to come into view, its
+ * announcement in {@link edgeCue} (once per projectile, nothing drawn); once in view,
+ * its hatched outline (« Repères renforcés »), `r` either side of it and from `y0` to
+ * `y1` around its height.
  * @param {import('./scene.js').LevelView} view @param {Thing} th @param {number} r
  * @param {number} y0 @param {number} y1 @param {number} t
  */
 function projectileCues(view, th, r, y0, y1, t) {
   const side = incomingSide(th);
-  if (side) edgeArrow(view, th, side, t);
-  else if (cues) hatchBox(view, th.x - r, th.y + y0, th.x + r, th.y + y1, 0.3, t);
+  if (side) {
+    if (!announced.has(th)) {
+      announced.add(th);
+      edgeCue.fresh = true;
+      edgeCue.side = side;
+      edgeCue.kind = th.kind;
+      edgeCue.y = th.y;
+    }
+  } else if (cues) hatchBox(view, th.x - r, th.y + y0, th.x + r, th.y + y1, 0.3, t);
 }
 
 /**
