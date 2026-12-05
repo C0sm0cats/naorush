@@ -1,16 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  LANDING_MARK,
-  TRAIL,
-  camView,
-  drawLanding,
-  drawPrefs,
-  drawTrail,
-  landingShown,
-  screenBands,
-  trackTrail,
-  trail,
-} from '../src/app/draw-things.js';
+import { TRAIL, drawTrail, trackTrail, trail } from '../src/app/draw-things.js';
 import { FLIGHT, LANDED, LANDING, landingProbe, markShown } from '../src/game/landing.js';
 import { LEVELS } from '../src/data/levels/index.js';
 import { HERO, TILE, createSim, step, tileAt } from '../src/game/sim.js';
@@ -18,7 +7,7 @@ import { hurt } from '../src/game/world.js';
 import { IDLE, fill, input, room, run, runUntil, sim } from './mechanics-kit.js';
 
 /**
- * IN-28 « Point de chute » (the probe and its mark) and IN-29 « Empreintes du dernier
+ * IN-28 « Point de chute » (the probe; its mark is gone, tour 15) and IN-29 « Empreintes du dernier
  * essai » (the trail of the failed try). The probe's accuracy over the solver's moves on
  * every stage is measured by tests/feel.test.js (GP-10).
  *
@@ -255,16 +244,13 @@ describe('landing probe (IN-28)', () => {
     runUntil(s, IDLE, (x) => x.hero.state !== 'air', 240);
     expect(s.onLift).not.toBeNull();
     expect(s.hero.hearts).toBe(hearts);
-    // The mark: red cross on the last heart, white chevron in « Détendu ».
-    camView.on = false;
+    // The cost: lethal on the last heart, safe in « Détendu ».
     const last = sim(SHAFT);
     dropFrom(last, 10);
     last.hero.hearts = 1;
-    drawLanding(fakeView(), [], last, 0);
-    expect(landingShown.cost).toBe('lethal');
+    expect(landingProbe(last).cost).toBe('lethal');
     last.assist = true;
-    drawLanding(fakeView(), [], last, 0);
-    expect(landingShown.cost).toBe('safe');
+    expect(landingProbe(last).cost).toBe('safe');
   });
 
   it('says nothing hanging, climbing or dead, and always answers in the same object', () => {
@@ -394,121 +380,6 @@ function fakeView() {
     lights: [],
   });
 }
-
-describe('landing mark (IN-28)', () => {
-  it('shows the cost in colour and shape: white chevron, double amber chevron, red cross', () => {
-    camView.on = false;
-    const view = fakeView();
-    /** @type {Record<string, {n: number, tint: number[]}>} */
-    const seen = {};
-    for (const [h, cost] of /** @type {const} */ ([
-      [3, 'safe'],
-      [9, 'heart'],
-    ])) {
-      const s = sim(SHAFT);
-      dropFrom(s, h);
-      /** @type {any[]} */
-      const items = [];
-      drawLanding(view, items, s, 1);
-      expect(landingShown.on).toBe(true);
-      expect(landingShown.cost).toBe(cost);
-      expect(landingShown.y).toBe(3);
-      seen[cost] = { n: items.length, tint: items.at(-1).tint };
-    }
-    const pit = sim(room(20, [...fill(' ', 8, 10, 1, 2), ...fill('^', 8, 10, 1, 1)]));
-    Object.assign(pit.hero, { x: 8.7, y: 6, state: 'air', fallFrom: 6, vx: 0, vy: 0 });
-    /** @type {any[]} */
-    const items = [];
-    drawLanding(view, items, pit, 1);
-    expect(landingShown.cost).toBe('lethal');
-    seen.lethal = { n: items.length, tint: items.at(-1).tint };
-    // White, amber, red: the warning language of the traps.
-    expect(seen.safe.tint[2]).toBeGreaterThan(1);
-    expect(seen.heart.tint[0]).toBeGreaterThan(2 * seen.heart.tint[1]);
-    expect(seen.lethal.tint[0]).toBeGreaterThan(10 * seen.lethal.tint[1]);
-    // Shapes apart too: the heart's double chevron has two more bars than the safe one.
-    expect(seen.heart.n).toBe(seen.safe.n + 2);
-    expect(seen.lethal.n).toBe(seen.safe.n);
-    // Never more than a handful of items.
-    expect(Math.max(seen.safe.n, seen.heart.n, seen.lethal.n)).toBeLessThanOrEqual(5);
-  });
-
-  it('stands a chevron up facing the screen, over the floor patch', () => {
-    camView.on = false;
-    const s = sim(SHAFT);
-    dropFrom(s, 4);
-    /** @type {any[]} */
-    const items = [];
-    drawLanding(fakeView(), items, s, 0);
-    // The patch lies flat (thin in y); the chevron's bars stand in the screen plane (thin in z).
-    const flat = items.filter((it) => Math.abs(it.model[5]) < 0.03);
-    const upright = items.filter((it) => Math.abs(it.model[10]) < 0.2);
-    expect(flat.length).toBe(1);
-    expect(upright.length).toBe(2);
-    for (const it of upright) {
-      expect(it.model[13]).toBeGreaterThan(3);
-      expect(it.model[14]).toBeCloseTo(LANDING_MARK.z);
-    }
-  });
-
-  it('waits on the bottom edge of the view when the landing is out of frame (void, upright phone)', () => {
-    const open = sim(room(20, [...fill(' ', 8, 10, 0, 2)], { open: true }));
-    Object.assign(open.hero, { x: 8.7, y: 3, state: 'air', fallFrom: 3, vx: 0, vy: 0 });
-    Object.assign(camView, { on: true, x: 9, y: 5, hw: 3, hh: 4 });
-    drawLanding(fakeView(), [], open, 0);
-    expect(landingShown.cost).toBe('lethal');
-    expect(landingShown.edge).toBe(true);
-    // An upright view (narrower than tall): above the touch buttons.
-    expect(landingShown.y).toBeCloseTo(
-      5 - 4 + Math.max(LANDING_MARK.edge, 4 * LANDING_MARK.upright),
-    );
-    // A wide one: LANDING_MARK.edge from the bottom.
-    Object.assign(camView, { hw: 8, hh: 4 });
-    drawLanding(fakeView(), [], open, 0);
-    expect(landingShown.y).toBeCloseTo(5 - 4 + LANDING_MARK.edge);
-    camView.on = false;
-  });
-
-  it('keeps still without « Flashs », bobs gently with it; bigger in « Contraste élevé »', () => {
-    camView.on = false;
-    const s = sim(SHAFT);
-    dropFrom(s, 4);
-    const view = fakeView();
-    const tipAt = (/** @type {number} */ t) => {
-      /** @type {any[]} */
-      const items = [];
-      drawLanding(view, items, s, t);
-      return items.at(-1).model[13];
-    };
-    view.flash = false;
-    expect(tipAt(0)).toBe(tipAt(0.26));
-    view.flash = true;
-    expect(Math.abs(tipAt(0) - tipAt(0.26))).toBeGreaterThan(0.03);
-    expect(Math.abs(tipAt(0) - tipAt(0.26))).toBeLessThanOrEqual(2 * LANDING_MARK.bob);
-    view.flash = false;
-    /** @param {boolean} contrast */
-    const size = (contrast) => {
-      view.contrast = contrast;
-      /** @type {any[]} */
-      const items = [];
-      drawLanding(view, items, s, 0);
-      return Math.hypot(items.at(-1).model[0], items.at(-1).model[1]);
-    };
-    expect(size(true)).toBeGreaterThan(size(false) * 1.2);
-    expect(drawPrefs.flash).toBe(true);
-  });
-
-  it('draws nothing while the hero stands on the floor', () => {
-    camView.on = false;
-    const s = sim(SHAFT);
-    Object.assign(s.hero, { x: 1.5, y: 3, state: 'ground' });
-    /** @type {any[]} */
-    const items = [];
-    drawLanding(fakeView(), items, s, 0);
-    expect(items).toEqual([]);
-    expect(landingShown.on).toBe(false);
-  });
-});
 
 describe('footprints of the last try (IN-29)', () => {
   /** Tracks the trail on each step until the hero stands again. @param {Sim} x */
@@ -674,16 +545,7 @@ describe('footprints of the last try (IN-29)', () => {
   });
 });
 
-/** Relative luminance of a tint (clamped to 1, as the screen shows it). @param {number[]} c */
-const lum = (c) =>
-  0.2126 * Math.min(1, c[0]) + 0.7152 * Math.min(1, c[1]) + 0.0722 * Math.min(1, c[2]);
-/** WCAG contrast ratio of two tints. @param {number[]} a @param {number[]} b */
-const contrast = (a, b) => {
-  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
-  return (x + 0.05) / (y + 0.05);
-};
-
-describe('tour 14 checks: lifts, the edge, the banner, the prints', () => {
+describe('tour 14 checks: lifts and the prints', () => {
   /** Every ledge a lift docks at (as tests/lifts.test.js finds them). @param {any} level */
   function docks(level) {
     /** @type {number[]} */
@@ -758,58 +620,6 @@ describe('tour 14 checks: lifts, the edge, the banner, the prints', () => {
           }
     expect(rides).toBeGreaterThan(500);
     expect(lies, `${lies.length} of ${rides}`).toEqual([]);
-  });
-
-  /** A hero falling into the void, the view above (the cross held on its bottom edge). */
-  function overVoid() {
-    const open = sim(room(20, [...fill(' ', 8, 10, 0, 2)], { open: true }));
-    Object.assign(open.hero, { x: 8.7, y: 3, state: 'air', fallFrom: 3, vx: 0, vy: 0 });
-    Object.assign(camView, { on: true, x: 9, y: 6, hw: 8, hh: 4.5 });
-    return open;
-  }
-
-  it('holds the cross on the edge on a dark plate with a light rim, over a « further down » chevron (AV-23)', () => {
-    const s = overVoid();
-    /** @type {any[]} */
-    const items = [];
-    drawLanding(fakeView(), items, s, 0);
-    camView.on = false;
-    expect(landingShown.edge).toBe(true);
-    // The two plates (thin in z, wide and tall) behind the marks, the rim the larger one.
-    const plates = items
-      .filter((it) => Math.abs(it.model[10]) < 0.05 && Math.abs(it.model[0]) > 0.5)
-      .sort((a, b) => b.model[0] - a.model[0]);
-    expect(plates.length).toBe(2);
-    const [rim, plate] = plates;
-    expect(rim.model[14]).toBeLessThan(plate.model[14]);
-    const bars = items.filter((it) => !plates.includes(it));
-    for (const b of bars) expect(b.model[14]).toBeGreaterThan(plate.model[14]);
-    // The cross and the chevron under it: four bars, the chevron light and lower.
-    expect(bars.length).toBe(4);
-    const red = bars.filter((b) => b.tint[0] > 10 * b.tint[1]);
-    const light = bars.filter((b) => b.tint[1] > 1);
-    expect(red.length).toBe(2);
-    expect(light.length).toBe(2);
-    expect(Math.max(...light.map((b) => b.model[13]))).toBeLessThan(
-      Math.min(...red.map((b) => b.model[13])),
-    );
-    // Contrast ≥ 3:1: the cross on its plate, the rim against the plate (any background
-    // then meets one of them).
-    expect(contrast(red[0].tint, plate.tint)).toBeGreaterThanOrEqual(3);
-    expect(contrast(rim.tint, plate.tint)).toBeGreaterThanOrEqual(3);
-  });
-
-  it('rises above the help banner at the bottom of the screen (AV-24)', () => {
-    const s = overVoid();
-    drawLanding(fakeView(), [], s, 0);
-    const low = landingShown.y;
-    screenBands.bottom = 0.15;
-    drawLanding(fakeView(), [], s, 0);
-    screenBands.bottom = 0;
-    camView.on = false;
-    // Over the banner's top (a share of the view's height), the plate's half height spare.
-    expect(landingShown.y).toBeGreaterThanOrEqual(6 - 4.5 + 0.15 * 9 + 0.5);
-    expect(landingShown.y).toBeGreaterThan(low);
   });
 
   it('draws the prints raised and coloured, never like the white floor markings (IN-29)', () => {

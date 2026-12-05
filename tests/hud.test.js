@@ -1118,7 +1118,6 @@ describe('help banner and dangers (JN-12)', () => {
 
   it('measures the banner again after a resize or a rotation (RV-23)', () => {
     let width = 358;
-    let height = 60;
     let reads = 0;
     const hint = fakeEl();
     Object.defineProperty(hint, 'offsetWidth', {
@@ -1127,7 +1126,6 @@ describe('help banner and dangers (JN-12)', () => {
         return width;
       },
     });
-    Object.defineProperty(hint, 'offsetHeight', { get: () => height });
     els.hint = hint;
     Object.assign(globalThis, { innerWidth: 390, innerHeight: 844 });
     try {
@@ -1138,18 +1136,15 @@ describe('help banner and dangers (JN-12)', () => {
       const s = sim({ ...map([]) });
       hud.update(1 / 60, s, LEVEL, TIP);
       expect(hud.hintWidth).toBe(358);
-      expect(hud.hintHigh).toBeCloseTo(86 / 844);
-      // The phone turns sideways: the banner reaches its 620 px cap and grows shorter.
+      // The phone turns sideways: the banner reaches its 620 px cap.
       Object.assign(globalThis, { innerWidth: 844, innerHeight: 390 });
       width = 620;
-      height = 40;
       hud.update(1 / 60, s, LEVEL, TIP);
       // Same text: the update alone keeps the old size…
       expect(hud.hintWidth).toBe(358);
       hud.remeasure();
       // …the resize reads it again, once.
       expect(hud.hintWidth).toBe(620);
-      expect(hud.hintHigh).toBeCloseTo(66 / 390);
       const after = reads;
       for (let i = 0; i < 10; i++) hud.update(1 / 60, s, LEVEL, TIP);
       expect(reads).toBe(after);

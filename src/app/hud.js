@@ -7,7 +7,6 @@ import { PATTERNS, consultLength } from '../game/boss.js';
 import { prefs } from './options.js';
 import { project } from '../gfx/mat4.js';
 import { fillKeys } from './input.js';
-import { screenBands } from './draw-things.js';
 import {
   BEST_KEY,
   current,
@@ -355,23 +354,16 @@ export class Hud {
     this.thingPoints = new Float64Array(48);
     /** The banner's width, read once per text or resize (a read per frame forces a layout). */
     this.hintWidth = 0;
-    /** The banner's height with its gap to the bottom, as a share of the screen (AV-24). */
-    this.hintHigh = 0;
     /** Touch screens: the banner sits at the top. Kept, its `matches` is live. */
     this.coarse = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse)') : null;
   }
 
   /**
-   * The banner's width and height, read once when its text changes (RV-13, PF-3).
+   * The banner's width, read once when its text changes (RV-13, PF-3).
    * @param {boolean} shown
    */
   measureHint(shown) {
     this.hintWidth = shown ? this.hintEl.offsetWidth : 0;
-    // AV-24: the banner's height and its gap to the bottom, as a share of the screen.
-    this.hintHigh =
-      shown && typeof innerHeight === 'number' && innerHeight > 0
-        ? (this.hintEl.offsetHeight + 26) / innerHeight
-        : 0;
   }
 
   /**
@@ -846,7 +838,5 @@ export class Hud {
       this.measureHint(Boolean(hint));
     }
     this.dodge(sim, dt, Boolean(hint), room);
-    // AV-24: a landing mark held on the bottom edge rises above the banner sitting there.
-    screenBands.bottom = hint && !this.coarse?.matches && !this.dodging ? this.hintHigh : 0;
   }
 }
