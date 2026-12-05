@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { ROOM_W } from '../src/data/levels/index.js';
-import { step } from '../src/game/sim.js';
-import { bot } from './kit/bot.js';
-import { loadStage, placeAt, stageOf } from './kit/index.js';
+import { CAMPAIGN, LEVELS, ROOM_W } from '../src/data/levels/index.js';
+import { createSim, step } from '../src/game/sim.js';
+import { solve } from '../src/game/solver.js';
+import { bot, stageDeaths } from './kit/bot.js';
+import { CLUMSY, curveFaults, loadStage, placeAt, stageOf } from './kit/index.js';
 import { LEAD, witness } from './kit/witness.js';
 import { fill, input, room, sim } from './mechanics-kit.js';
 
@@ -132,6 +133,67 @@ describe('death witness (ST-4, IN-16)', () => {
     expect(/** @type {number} */ (slide.d.lead)).toBeGreaterThanOrEqual(LEAD);
   });
 
+  it('sees a fall into the void from the rim left behind or the red cross, not the foot of the map', () => {
+    /**
+     * An open stage 26 tiles high (the void under it, as on the roof): a pillar on the
+     * left, its top at y 21 (`slab` unset), or a floor at y `slab` with three loose slabs
+     * (x 5–7) over the void.
+     * @param {number} [slab]
+     */
+    const openPit = (slab) => {
+      const w = 30;
+      const h = 26;
+      const map = Array.from({ length: h }, (_, row) => {
+        const y = h - 1 - row;
+        return Array.from({ length: w }, (_, c) => {
+          if (y === h - 1 || c === 0 || c === w - 1) return '#';
+          if (slab === undefined) return c <= 10 && y <= 20 ? '#' : c === 3 && y === 21 ? 'S' : ' ';
+          if (y > slab) return c === 2 && y === slab + 1 ? 'S' : ' ';
+          if (c >= 5 && c <= 7) return y === slab ? '-' : ' ';
+          return c <= 10 ? '#' : ' ';
+        }).join('');
+      });
+      return { map, open: true };
+    };
+    /** @param {{map: string[], open: boolean}} def @param {number} stop Walks right until x ≥ stop. */
+    const fallInto = (def, stop) => {
+      const s = sim(def);
+      const w = witness({ ...levelOf(def), theme: 'rooftop' }, { stage: 4 });
+      for (let i = 0; i < 1200 && s.hero.state !== 'dead'; i++) {
+        step(s, input({ right: s.hero.x < stop }));
+        w.onStep(s);
+      }
+      expect(w.deaths).toHaveLength(1);
+      return w.deaths[0];
+    };
+
+    // Walking off the pillar's top (y 21) into 23 tiles of void: the rim is on both
+    // screens when left, and the red cross has said « lethal » since before the step off.
+    // The foot of the map, the old spot, is far under the bottom of the frame.
+    const rim = fallInto(openPit(), 99);
+    expect(rim).toMatchObject({
+      cause: 'void',
+      at: { y: 21 },
+      rim: { pc: true, portrait: true },
+      seen: { pc: true, portrait: true },
+      warned: null,
+      ok: true,
+    });
+    expect(/** @type {number} */ (rim.mark)).toBeGreaterThanOrEqual(LEAD);
+
+    // Standing on loose slabs at y 0 until they give way: no rim left (the slab is gone)
+    // and a fall of three tiles, its red cross less than LEAD before the death. A fall
+    // nobody could see coming stays unseen on both screens.
+    const slab = fallInto(openPit(0), 5.4);
+    expect(slab).toMatchObject({
+      cause: 'void',
+      rim: { pc: false, portrait: false },
+      seen: { pc: false, portrait: false },
+      ok: false,
+    });
+    expect(/** @type {number} */ (slab.mark)).toBeLessThan(LEAD);
+  });
+
   it('follows a bot run on the parking: one row per death, both screens, a link', () => {
     // A stretch of the parking (rooms 4 to 6, cable pits included), a few seconds.
     const { index, level } = stageOf('parking');
@@ -162,4 +224,57 @@ describe('death witness (ST-4, IN-16)', () => {
       expect(d.link).toBe(`?stage=${index}&room=${d.room}&hero=k&freeze=1`);
     }
   });
+});
+
+describe('the story’s curve (DF-16)', () => {
+  it('judges the curve without a floor: no easier stage on the way, no wall', () => {
+    // The 15th round's measure (20 runs a stage, the roof 6): flat, then a wall. Every
+    // drop and the roof's cliff are named; the old test's floor (any value under 1 counted
+    // as 1) passed it as 1 · 1 · 1.3 · 1 · 6.2.
+    const names = ['parking', 'lcp7', 'ts', 'copil', 'rooftop'];
+    const faults = curveFaults([0.8, 0.05, 1.3, 0.65, 6.17], names);
+    expect(faults).toEqual([
+      'parking 0.8 → lcp7 0.05: easier (under 0.9 ×)',
+      'lcp7 0.05 → ts 1.3: a wall (over 2.5 ×)',
+      'ts 1.3 → copil 0.65: easier (under 0.9 ×)',
+      'copil 0.65 → rooftop 6.17: a wall (over 2.5 ×)',
+    ]);
+    expect(curveFaults([1, 1, 1.3, 1, 6.2])).not.toEqual([]);
+    // A rise, a small dip within noise, and a last step under 2.5 ×: progressive.
+    expect(curveFaults([0.8, 1, 1.3, 1.2, 2.9])).toEqual([]);
+    // A stage nobody dies on, after one that kills: easier, not noise.
+    expect(curveFaults([0.8, 0])).toHaveLength(1);
+  });
+
+  // DF-16, slow (hours: ten runs a hero with the clumsy bot, the roof included):
+  //   NAO_CURVE=1 npx vitest run tests/deathmap.test.js -t curve
+  // The same measure stage by stage, in parallel: node scripts/kit.js curve --stage=N, then
+  // node scripts/kit.js curve --values=a,b,c,d,e.
+  // Fails on the maps of 511a2da (LCP7 far easier than the parking, the roof a wall: DF-14,
+  // DF-16); the levels' agent is reworking them: once the curve holds, `it.fails` becomes `it`.
+  (process.env.NAO_CURVE ? it.fails : it.skip)(
+    'keeps the story’s curve progressive for a clumsy player: each stage ≥ 0.9 × the one before, ≤ 2.5 ×',
+    () => {
+      const story = LEVELS.slice(0, CAMPAIGN);
+      const curve = story.map((level) => {
+        let deaths = 0;
+        let runs = 0;
+        for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
+          const start = createSim(level, hero);
+          const plan = solve(start, { maxNodes: level.boss ? 500000 : 200000 });
+          expect(plan.won, `${level.id}, ${hero}`).toBe(true);
+          const r = stageDeaths(level, start, plan.inputs, { runs: 10, ...CLUMSY });
+          deaths += r.deaths;
+          runs += r.runs;
+        }
+        return deaths / runs;
+      });
+      const faults = curveFaults(
+        curve,
+        story.map((l) => l.id),
+      );
+      expect(faults, curve.map((v) => v.toFixed(2)).join(' · ')).toEqual([]);
+    },
+    12 * 3600_000,
+  );
 });

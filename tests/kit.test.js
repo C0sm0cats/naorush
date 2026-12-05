@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { devLink, installDevLinks, parseDevLink, spotIn } from '../src/app/devlinks.js';
 import { LEVELS, ROOM_W } from '../src/data/levels/index.js';
@@ -409,6 +411,55 @@ describe('targeting kit (IN-0)', () => {
     expect(cut.run).toMatchObject({ won: false, status: 'time' });
     expect(cut.run.log.at(-1)).toMatchObject({ type: 'time', room: 1 });
   });
+
+  it('climbs out of a hang beside the COPIL’s roof lift (ST-6, Kévin, seed 1001)', () => {
+    // `kit.js deaths --stage=3 --hero=k --slice --seed=1001 --runs=1`: the last stretch
+    // (Escalier du toit) ended `stuck`, Kévin hanging at x 208 under the key's lift, after
+    // 150 000 nodes of searches toward the exit's spot, blind to the key still up there;
+    // the solver's own measure (key first) gets out in about a hundred. ≈ 1 min.
+    const stage = stageOf('copil').index;
+    const plan = solve(loadStage(stage, 'kevin'), { maxNodes: 200000 });
+    expect(plan.won).toBe(true);
+    const slices = slicePlan(loadStage(stage, 'kevin'), plan.inputs);
+    const last = /** @type {import('./kit/bot.js').Slice} */ (slices.at(-1));
+    expect(last.goal.exit).toBe(true);
+    const { run } = playSlices([last], {
+      seed: 1001,
+      reaction: 0.12,
+      jitter: 2,
+      maxNodes: 60000,
+      searchBudget: 150000,
+      maxRetries: 8,
+    });
+    expect(run.status).toBe('won');
+    expect(run.explored).toBeLessThan(150000);
+  }, 300_000);
+
+  it('deaths --witness --json lists every death with its room, cause and link (ST-11)', () => {
+    // The details used to exist only in `witness`, which plays the same runs again (the
+    // roof: 37 more minutes). One parking run of Kévin, ≈ 10 s.
+    const script = fileURLToPath(new URL('../scripts/kit.js', import.meta.url));
+    const args = ['deaths', '--stage=0', '--hero=k', '--runs=1', '--slice', '--witness'];
+    const text = execFileSync(process.execPath, [script, ...args, '--json', '--no-cache'], {
+      encoding: 'utf8',
+    });
+    const hero = JSON.parse(text).heroes.kevin;
+    /** @type {import('./kit/witness.js').Witnessed[]} */
+    const list = hero.witnessed;
+    expect(list.length).toBe(hero.deaths);
+    expect(list.length).toBeGreaterThan(0);
+    for (const d of list) {
+      expect(d.room).toBeGreaterThanOrEqual(0);
+      expect(typeof d.cause).toBe('string');
+      expect(Object.keys(d.seen).sort()).toEqual(['pc', 'portrait']);
+      expect(d.link).toBe(`?stage=0&room=${d.room}&hero=k&freeze=1`);
+    }
+    // The rooms' counts are the same deaths.
+    /** @type {Array<{room: number, unwitnessed: number}>} */
+    const rows = hero.rooms;
+    for (const r of rows)
+      expect(r.unwitnessed).toBe(list.filter((d) => d.room === r.room && !d.ok).length);
+  }, 180_000);
 
   it('marks death peaks with the shared peakRooms rule (DF-13, RV-15)', () => {
     // LCP7 for Charline at the 12th round: 4 deaths in 3 runs, no room at one a run.

@@ -4,6 +4,8 @@
 //                              [--reaction=0.12] [--jitter=2] [--nodes=200000] [--json]
 //                              [--max-time=600] [--budget=150000] [--retries=8] [--max-wall=1200]
 //   node scripts/kit.js witness --stage=0[,1…|all] [--hero=k] --runs=3 [deaths' options]
+//   node scripts/kit.js curve  [--stage=0,1,2,3,4] [--runs=10] [--seed=1] [--reaction=0.2] [--jitter=4]
+//   node scripts/kit.js curve  --values=0.8,0.05,1.3,0.65,6.17
 //   node scripts/kit.js solve  --stage=0 --hero=kevin [--room=3] [--nodes=200000]
 //   node scripts/kit.js boss   --stage=2 --phase=2 [--hero=k]
 //   node scripts/kit.js link   --stage=4 --room=3 --hero=c [--boss=2] [--freeze] [--base=URL]
@@ -15,9 +17,16 @@
 // `witness` plays the same runs and says, for every death, whether its cause was on screen
 // (PC 16/9 and upright phone 9/19.5, the game's real camera) and warned 0.4 s before
 // (tests/kit/witness.js): a table by stage and hero, and a direct link for each death that
-// was not witnessed. `deaths --witness` adds the same columns to the deaths by room.
+// was not witnessed. `deaths --witness` adds the same columns to the deaths by room, and
+// with `--json` every death in full (`witnessed`: room, cause, spot, both screens, link: ST-11).
+// A fall into the void is judged on the rim left behind and the landing mark (ST-10); the
+// « late » column counts those whose red cross came less than 0.4 s before the death.
 // `deaths` marks a peak with ◆ (DF-13): over twice the mean and at least a death a run,
 // on three runs or more.
+// `curve` (DF-16) plays the story's stages (default: all of them) with the clumsy bot
+// (tests/kit/index.js CLUMSY), both heroes, room by room, the duel left out, and prints
+// the deaths per run of each with the faults of `curveFaults` (each stage ≥ 0.9 × the one
+// before, ≤ 2.5 ×); stages measured apart (in parallel) are judged with `--values`.
 // Both take `--slice` (play the plan room by room, `--slice-time=120` s per room, or twice
 // the plan's time there when longer (a duel, QA-9): short
 // searches of `--slice-nodes=60000` nodes, the roof in minutes, DF-11; `--progress` prints
@@ -25,15 +34,17 @@
 // (`--plan-cache=<dir>`, default the temporary folder; `--no-cache`).
 import { devLink } from '../src/app/devlinks.js';
 import { solve } from '../src/game/solver.js';
-import { LEVELS } from '../src/data/levels/index.js';
+import { CAMPAIGN, LEVELS } from '../src/data/levels/index.js';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bot, playSlices, slicePlan } from '../tests/kit/bot.js';
-import { witness } from '../tests/kit/witness.js';
+import { bot, playSlices, slicePlan, stageDeaths } from '../tests/kit/bot.js';
+import { LEAD, witness } from '../tests/kit/witness.js';
 import {
+  CLUMSY,
   HERO_KEYS,
+  curveFaults,
   deathsByRoom,
   loadStage,
   peakRooms,
@@ -81,6 +92,20 @@ const start = (hero, stage = opt('stage') ?? '0') => {
   return s;
 };
 const pad = (/** @type {unknown} */ v, /** @type {number} */ n) => String(v).padEnd(n);
+
+/**
+ * One death the witness did not see, as a line (with the base of its direct link).
+ * @param {import('../tests/kit/witness.js').Witnessed} r @param {string[]} rooms @param {string} base
+ */
+const deathLine = (r, rooms, base) =>
+  `  room ${r.room} « ${rooms[r.room] ?? '?'} » t ${r.t} ${r.cause} at ` +
+  `${r.at.x},${r.at.y} · pc ${r.seen.pc ? 'seen' : `UNSEEN ${r.ndc.pc.join(' ')}`} · ` +
+  `portrait ${r.seen.portrait ? 'seen' : `UNSEEN ${r.ndc.portrait.join(' ')}`} · ` +
+  `${r.warned === null ? 'no tell needed' : r.warned ? `warned ${r.lead} s` : `UNWARNED (${r.lead ?? 'no tell'} s)`}` +
+  (r.mark === undefined || r.mark === null ? '' : ` · red cross ${r.mark} s`) +
+  ` · ${base}${r.link}`;
+/** A fall into the void whose red cross came, but late (ST-10). @param {import('../tests/kit/witness.js').Witnessed} r */
+const lateMark = (r) => typeof r.mark === 'number' && r.mark > 0 && r.mark < LEAD - 1e-6;
 /** @param {number} n @param {number} [d] */
 const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
@@ -293,6 +318,8 @@ const commands = {
         deathsPerRun: Math.round((total / per) * 100) / 100,
         ended,
         rooms: rows,
+        // Every death in full (ST-11): no second pass of `witness` for the details.
+        ...(watch ? { witnessed: set.seen } : {}),
       };
       if (opt('json')) continue;
       out(
@@ -319,6 +346,8 @@ const commands = {
               .map(([c, n]) => `${c} ${n}`)
               .join(', ')} · ${r.peak ? '◆ ' : ''}${r.name}`,
         );
+      const base = opt('base') ?? 'http://localhost:5220/';
+      for (const r of set.seen.filter((w) => !w.ok)) out(deathLine(r, level.rooms, base));
     }
     if (opt('json')) out(JSON.stringify(report, null, 1));
   },
@@ -353,6 +382,7 @@ const commands = {
           unseenPc: count((r) => !r.seen.pc),
           unseenPortrait: count((r) => !r.seen.portrait),
           unwarned: count((r) => r.warned === false),
+          lateMark: count(lateMark),
           witnessed: rows.length ? round(1 - bad.length / rows.length) : 1,
           ms: Math.round(performance.now() - t0),
           unwitnessed: bad,
@@ -361,7 +391,8 @@ const commands = {
         table.push(
           `${pad(`${index} ${level.id}`, 15)}${pad(hero, 10)}${pad(`${line.won}/${line.runs}`, 6)}` +
             `${pad(line.deaths, 8)}${pad(line.unseenPc, 6)}${pad(line.unseenPortrait, 10)}` +
-            `${pad(line.unwarned, 10)}${pad(`${Math.round(line.witnessed * 100)} %`, 7)}` +
+            `${pad(line.unwarned, 10)}${pad(line.lateMark, 6)}` +
+            `${pad(`${Math.round(line.witnessed * 100)} %`, 7)}` +
             `${round(line.ms / 1000, 0)} s`,
         );
         if (opt('json')) continue;
@@ -369,14 +400,7 @@ const commands = {
           `\n${level.id} · ${hero} · ${line.runs} runs · ${rows.length} deaths · ` +
             `${bad.length} not witnessed · ${round(line.ms / 1000, 1)} s`,
         );
-        for (const r of bad)
-          out(
-            `  room ${r.room} « ${level.rooms[r.room] ?? '?'} » t ${r.t} ${r.cause} at ` +
-              `${r.at.x},${r.at.y} · pc ${r.seen.pc ? 'seen' : `UNSEEN ${r.ndc.pc.join(' ')}`} · ` +
-              `portrait ${r.seen.portrait ? 'seen' : `UNSEEN ${r.ndc.portrait.join(' ')}`} · ` +
-              `${r.warned === null ? 'no tell needed' : r.warned ? `warned ${r.lead} s` : `UNWARNED (${r.lead ?? 'no tell'} s)`}` +
-              ` · ${base}${r.link}`,
-          );
+        for (const r of bad) out(deathLine(r, level.rooms, base));
       }
     if (opt('json')) {
       out(JSON.stringify(report, null, 1));
@@ -384,9 +408,58 @@ const commands = {
     }
     out(
       `\n${pad('stage', 15)}${pad('hero', 10)}${pad('won', 6)}${pad('deaths', 8)}` +
-        `${pad('pc', 6)}${pad('portrait', 10)}${pad('unwarned', 10)}${pad('ok', 7)}time`,
+        `${pad('pc', 6)}${pad('portrait', 10)}${pad('unwarned', 10)}${pad('late', 6)}${pad('ok', 7)}time`,
     );
     for (const l of table) out(l);
+  },
+
+  curve() {
+    const values = opt('values');
+    if (values !== undefined) {
+      const curve = values.split(',').map(Number);
+      const faults = curveFaults(curve);
+      out(`curve ${curve.join(' · ')}: ${faults.length ? faults.join('; ') : 'progressive'}`);
+      if (faults.length) process.exitCode = 1;
+      return;
+    }
+    const stages =
+      opt('stage') === undefined ? LEVELS.slice(0, CAMPAIGN).map((_, i) => i) : stagesOpt();
+    const deadline = performance.now() + num('max-wall', 14400) * 1000;
+    const o = {
+      runs: num('runs', 10),
+      seed: num('seed', 1),
+      reaction: num('reaction', CLUMSY.reaction),
+      jitter: num('jitter', CLUMSY.jitter),
+      deadline,
+    };
+    /** @type {number[]} */
+    const curve = [];
+    for (const index of stages) {
+      const level = LEVELS[index];
+      const t0 = performance.now();
+      let deaths = 0;
+      let runs = 0;
+      for (const hero of heroes(opt('hero'))) {
+        const plan = planFor(index, hero, num('nodes', level.boss ? 500000 : 200000));
+        if (!plan.won) throw new Error(`${level.id}, ${hero}: no way through (raise --nodes)`);
+        const r = stageDeaths(level, start(hero, index), plan.inputs, o);
+        deaths += r.deaths;
+        runs += r.runs;
+      }
+      const per = deaths / Math.max(1, runs);
+      curve.push(per);
+      out(
+        `${index} ${level.id}: ${round(per)} deaths/run (${deaths} in ${runs} runs, ` +
+          `reaction ${o.reaction} s, jitter ${o.jitter}) · ${round((performance.now() - t0) / 1000, 0)} s`,
+      );
+    }
+    const faults = curveFaults(
+      curve,
+      stages.map((i) => LEVELS[i].id),
+    );
+    out(
+      `curve ${curve.map((v) => round(v)).join(' · ')}: ${faults.length ? faults.join('; ') : 'progressive'}`,
+    );
   },
 
   boss() {

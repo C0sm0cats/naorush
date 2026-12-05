@@ -214,3 +214,38 @@ export function peakRooms(deaths, runs) {
   const mean = deaths.reduce((a, b) => a + b, 0) / deaths.length;
   return deaths.flatMap((d, room) => (d > 2 * mean && d / runs >= 1 ? [room] : []));
 }
+
+/**
+ * DF-16: how far the story's curve is from progressive, as readable faults (none: it is).
+ * `curve` holds the bot's deaths per run on each stage in order, with no floor (under a
+ * death per run the old test counted every stage as one, and 1 · 1 · 1.3 · 1 · 6.2 passed
+ * a curve that reads « flat, then a wall »). Each stage kills at least `drop` × the one
+ * before (no easier stage on the way) and at most `cliff` × it (no wall: the roof was
+ * × 4.7 the T&S at the 15th round).
+ * @param {number[]} curve Deaths per run, stage by stage.
+ * @param {string[]} [names] Stage names for the faults (default: indices).
+ * @param {{drop?: number, cliff?: number}} [o] Defaults 0.9 and 2.5.
+ * @returns {string[]}
+ */
+export function curveFaults(curve, names = curve.map((_, i) => String(i)), o = {}) {
+  const drop = o.drop ?? 0.9;
+  const cliff = o.cliff ?? 2.5;
+  /** @param {number} v */
+  const r2 = (v) => Math.round(v * 100) / 100;
+  /** @type {string[]} */
+  const faults = [];
+  for (let i = 1; i < curve.length; i++) {
+    const [a, b] = [curve[i - 1], curve[i]];
+    const pair = `${names[i - 1]} ${r2(a)} → ${names[i]} ${r2(b)}`;
+    if (b < drop * a) faults.push(`${pair}: easier (under ${drop} ×)`);
+    if (b > cliff * a) faults.push(`${pair}: a wall (over ${cliff} ×)`);
+  }
+  return faults;
+}
+
+/**
+ * DF-16's clumsy player for the curve: slower and sloppier than the bot's default (0.12 s,
+ * 2 frames), which hardly dies off the roof any more and no longer tells the stages apart.
+ * To be checked against a naive player's run.
+ */
+export const CLUMSY = Object.freeze({ reaction: 0.2, jitter: 4 });

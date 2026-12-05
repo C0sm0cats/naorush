@@ -1,8 +1,9 @@
 import { Camera } from '../../src/app/camera.js';
 import { devLink, roomOf } from '../../src/app/devlinks.js';
 import { fightFocus } from '../../src/app/staging.js';
+import { landingProbe, markShown } from '../../src/game/landing.js';
 import * as sim from '../../src/game/sim.js';
-import { ceilingThreat } from '../../src/game/world.js';
+import { ceilingThreat, solid } from '../../src/game/world.js';
 
 const { HERO, TILE, tileAt } = sim;
 /**
@@ -27,6 +28,15 @@ const dropAhead = /** @type {any} */ (sim).dropAhead;
  *   need none (cables, the void, a fall, a walker).
  * A death is witnessed when it was seen on both screens and warned (or needs no warning).
  *
+ * A fall into the void (ST-10) has no spot to show: the foot of the map is never on a PC
+ * screen at the roof. It is seen on a screen when the rim the hero left (the last floor
+ * tile under the feet, the ledge in the hands, the lift ridden), still there at the
+ * death, was in frame when the hero left it (and LEAD s before the death, when that is
+ * later), or when the landing mark (IN-28, the red cross the game keeps inside the frame)
+ * has said « lethal » without a break since LEAD s before. A mark shown later than that
+ * is reported as `mark` (the « late mark » column), not as seen: a slab gone under the
+ * feet leaves no rim, and its cross comes when the fall is already lost.
+ *
  * Everything kept per step is preallocated: the camera matrices of the last LEAD seconds
  * in a ring, the recent warnings in a ring; one small record per thing, made once.
  *
@@ -45,6 +55,10 @@ const dropAhead = /** @type {any} */ (sim).dropAhead;
  * @property {Record<DeviceId, [number, number]>} ndc Where the cause was on each screen
  *   then (−1..1 is the screen; a thing seen without a break reads as its spot now).
  * @property {boolean | null} warned Its telegraph started LEAD s before (null: none needed).
+ * @property {number | null} [mark] A fall into the void: seconds the landing mark had said
+ *   « lethal » before the death (0: never; null for other causes).
+ * @property {Record<DeviceId, boolean>} [rim] A fall into the void: the rim left in frame
+ *   when it was left, per screen.
  * @property {number | null} lead Seconds between the warning and the death (null: none found).
  * @property {boolean} ok Seen on both screens, and warned when it needs to be.
  * @property {string} link Direct link to the room (`?stage=&room=&hero=&freeze=1`).
@@ -145,7 +159,9 @@ const inFrame = (p) => Math.abs(p[0]) <= EDGE && Math.abs(p[1]) <= EDGE;
 
 /**
  * What the game's camera follows on a screen (as `src/main.js` builds it): the boss
- * fight's framing, else the hero, lifted over the touch pads on a phone.
+ * fight's framing, else the hero, lifted over the touch pads on a phone, with the landing
+ * of a jump in the air (IN-39; the game leaves it out under « mouvement réduit », the
+ * witness plays without it).
  * @param {Sim} s @param {number} lift @param {number} aspect
  */
 export function followFocus(s, lift, aspect) {
@@ -159,6 +175,9 @@ export function followFocus(s, lift, aspect) {
       drop: dropAhead?.(s) ?? null,
       ceiling: ceilingThreat(s),
       pads: lift,
+      // IN-39: in the air, where the jump lands (the camera reads it on an upright phone
+      // only, as src/main.js gives it; the probe's answer is read at once by the camera).
+      land: h.state === 'air' ? landingProbe(s) : null,
     }
   );
 }
@@ -185,6 +204,24 @@ export function witness(level, o) {
   const deaths = [];
   /** @type {[number, number]} */
   const p = [0, 0];
+  /**
+   * The last rim the hero stood on or hung from (ST-10): its spot, the tile that bears it
+   * (or the lift), the frame it was last under the hero and whether it was in frame then.
+   */
+  const rim = {
+    on: false,
+    x: 0,
+    y: 0,
+    c: 0,
+    r: 0,
+    /** @type {Thing | null} */
+    lift: null,
+    f: 0,
+    inside: new Uint8Array(IDS.length),
+    ndc: new Float64Array(IDS.length * 2),
+  };
+  /** Since when the landing mark has said « lethal » without a break (NaN: it does not). */
+  let lethalFrom = NaN;
 
   /** The record of a thing, made the first time it is followed. @param {Thing} t @param {number} time */
   const recOf = (t, time) => {
@@ -252,6 +289,8 @@ export function witness(level, o) {
     let warned = null;
     /** @type {number | null} */
     let lead = null;
+    /** @type {{mark: number, rim: Record<string, boolean>} | null} */
+    let voidOf = null;
     if (TILE_CAUSES.has(cause)) {
       if (cause === 'cables') {
         // The cable tile that touched the hero (the nearest one around the feet).
@@ -263,13 +302,28 @@ export function witness(level, o) {
               if (e < d) [d, at] = [e, { x: c + 0.5, y: r + 0.7 }];
             }
       } else if (cause === 'void') {
-        // The bottom of the drop the hero went down (nothing there: the foot of the map).
-        at = { x: h.x + HERO.w / 2, y: 0 };
+        // ST-10: the rim left behind, or the red cross in time; never the foot of the map.
+        const mark = Number.isNaN(lethalFrom) ? 0 : now - lethalFrom;
+        const kept = rim.on && (rim.lift ? rim.lift.alive !== false : solid(s, rim.c, rim.r));
+        at = rim.on ? { x: rim.x, y: rim.y } : { x: h.x + HERO.w / 2, y: 0 };
+        /** @type {Record<string, boolean>} */
+        const left = {};
+        for (let d = 0; d < IDS.length; d++) {
+          // Left less than LEAD s before the death: it had to be in frame then too.
+          const late = rim.f > lagged;
+          if (late) project(mats[d], matAt(lagged), at.x, at.y, p);
+          else [p[0], p[1]] = [rim.ndc[d * 2], rim.ndc[d * 2 + 1]];
+          left[IDS[d]] = kept && Boolean(rim.inside[d]) && (!late || inFrame(p));
+          ndc[IDS[d]] = [p[0], p[1]];
+          seen[IDS[d]] = left[IDS[d]] || mark >= LEAD - 1e-6;
+        }
+        voidOf = { mark: Math.round(mark * 100) / 100, rim: left };
       } else at = { x: h.x + HERO.w / 2, y: h.y };
-      for (let d = 0; d < IDS.length; d++) {
-        ndc[IDS[d]] = [...project(mats[d], matAt(lagged), at.x, at.y, p)];
-        seen[IDS[d]] = inFrame(p);
-      }
+      if (cause !== 'void')
+        for (let d = 0; d < IDS.length; d++) {
+          ndc[IDS[d]] = [...project(mats[d], matAt(lagged), at.x, at.y, p)];
+          seen[IDS[d]] = inFrame(p);
+        }
     } else {
       const kind = KIND_OF[cause] ?? cause;
       const t = culprit(s, kind);
@@ -341,9 +395,47 @@ export function witness(level, o) {
       warned,
       lead: lead === null ? null : Math.round(lead * 100) / 100,
       ok: IDS.every((id) => seen[id]) && warned !== false,
+      ...(voidOf ?? {}),
       link: devLink({ stage: o.stage, room: roomOf(h.x), hero: s.heroId, freeze: true }),
     });
     deaths.push(row);
+  };
+
+  /**
+   * Keeps the rim under the hero (ST-10): the floor tile under the middle of the feet (else
+   * under a foot), the ledge in the hands, or the lift ridden, with where it stood on each
+   * screen at this step.
+   * @param {Sim} s
+   */
+  const followRim = (s) => {
+    const h = s.hero;
+    if (h.state === 'hang' || h.state === 'climb') {
+      rim.c = h.facing > 0 ? h.ledge.x : h.ledge.x - 1;
+      rim.r = h.ledge.y - 1;
+      rim.lift = null;
+      rim.x = h.ledge.x;
+      rim.y = h.ledge.y;
+    } else if (h.state === 'ground') {
+      const r = Math.round(h.y) - 1;
+      const mid = Math.floor(h.x + HERO.w / 2);
+      let c = solid(s, mid, r) ? mid : NaN;
+      for (let k = Math.floor(h.x); Number.isNaN(c) && k <= Math.floor(h.x + HERO.w); k++)
+        if (solid(s, k, r)) c = k;
+      rim.lift = Number.isNaN(c) ? s.onLift : null;
+      if (Number.isNaN(c) && !rim.lift) return;
+      rim.c = Number.isNaN(c) ? 0 : c;
+      rim.r = r;
+      rim.x = h.x + HERO.w / 2;
+      rim.y = h.y;
+    } else return;
+    rim.on = true;
+    rim.f = f;
+    for (let d = 0; d < IDS.length; d++) {
+      project(mats[d], (f % RING) * 16, rim.x, rim.y, p);
+      rim.inside[d] = inFrame(p) ? 1 : 0;
+      rim.ndc[d * 2] = p[0];
+      rim.ndc[d * 2 + 1] = p[1];
+    }
   };
 
   return {
@@ -387,6 +479,14 @@ export function witness(level, o) {
       }
       for (const e of s.events) if (e.type === 'death') judge(s, e.cause ?? 'hit');
       [near, nearNext] = [nearNext, near];
+      // The void exists only on an open stage (ST-10): the rim and the mark there.
+      if (s.open) {
+        followRim(s);
+        // The answer the game draws (read at once: the probe rewrites one shared object).
+        const q = landingProbe(s);
+        if (h.state === 'dead' || !(markShown(q) && q.cost === 'lethal')) lethalFrom = NaN;
+        else if (Number.isNaN(lethalFrom)) lethalFrom = s.time;
+      }
     },
   };
 }

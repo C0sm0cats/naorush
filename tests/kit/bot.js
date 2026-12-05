@@ -1,3 +1,4 @@
+import { ROOM_W } from '../../src/data/levels/index.js';
 import { step } from '../../src/game/sim.js';
 import { solve } from '../../src/game/solver.js';
 import { IDLE, journal, roomOf } from './index.js';
@@ -58,9 +59,12 @@ import { IDLE, journal, roomOf } from './index.js';
  *   way back (ST-7: the roof's Héliport, badge 66 tiles back, `stuck` every run).
  * @property {(s: Sim) => void} [onStep] Called after every step of the run (the witness of
  *   `./witness.js` follows the run with it); the searches' own steps are not reported.
- * @property {{x: number, y: number, done: (s: Sim) => boolean}} [goal] A stretch of the
- *   stage instead of all of it: the run is won once `done` (the solver's `goal`, for
- *   every full plan; a `plan` given has to reach it).
+ * @property {Goal} [goal] A stretch of the stage instead of all of it: the run is won once
+ *   `done` (the solver's `goal`, for every full plan; a `plan` given has to reach it). A
+ *   goal that is the exit itself (`exit`, the last stretch) is searched with the solver's
+ *   own measure, which counts the badge reader, the boss and the key on the way (ST-6).
+ *
+ * @typedef {{x: number, y: number, done: (s: Sim) => boolean, exit?: boolean}} Goal
  *
  * @typedef {'won' | 'loop' | 'stuck' | 'time'} BotStatus `won` (the exit, or the `goal`); `loop`: it kept failing
  *   at the same spot; `stuck`: no way back to a path within the budgets; `time`: `maxTime` (or the `deadline`).
@@ -269,10 +273,13 @@ export function bot(s, o = {}) {
     // toward the exit rather than the stretch's goal (QA-9): a search toward a goal only
     // measures the distance to it, while the exit's measure counts the boss's hearts, the
     // only way through the fight. Its plan reaches the goal on the way (`play` stops there).
+    // The same for the last stretch, whose goal is the exit (ST-6): a search toward the exit's
+    // spot is blind to the key still to fetch (the COPIL's Escalier du toit, Kévin hanging
+    // under the key's lift: 150 000 nodes for nothing, the solver's measure out in 104).
     const inFight = fight();
     const found = search({
       maxNodes: inFight ? Math.max(maxNodes, bossNodes) : maxNodes,
-      goal: inFight ? undefined : goal,
+      goal: inFight || goal?.exit ? undefined : goal,
     });
     if (!found?.won) return false;
     adopt(found.inputs);
@@ -599,8 +606,7 @@ export function bot(s, o = {}) {
  * @property {number} room Room where the stretch starts.
  * @property {Sim} start The simulation there, as the plan left it.
  * @property {Input[]} inputs The plan's inputs from there to the next room.
- * @property {{x: number, y: number, done: (s: Sim) => boolean}} goal Standing in the next
- *   room (the last stretch: the exit).
+ * @property {Goal} goal Standing in the next room (the last stretch: the exit, `exit`).
  */
 
 /**
@@ -635,7 +641,7 @@ export function slicePlan(start, inputs) {
             done: (/** @type {Sim} */ t) =>
               t.hero.state === 'ground' && roomOf(t.hero.x) >= next.room,
           }
-        : { x: s.hero.x, y: s.hero.y, done: (/** @type {Sim} */ t) => t.won },
+        : { x: s.hero.x, y: s.hero.y, exit: true, done: (/** @type {Sim} */ t) => t.won },
     };
   });
 }
@@ -709,4 +715,40 @@ export function playSlices(slices, o = {}) {
     report?.(sl, r, r.deaths - d0, performance.now() - t1);
   }
   return { run, seen };
+}
+
+/**
+ * The bot's deaths on a stage with a hero, room by room as `kit.js deaths --slice` plays
+ * it (each stretch from where the plan enters its room, seed `seed + k × 1000 + room`),
+ * the duel left out (DF-12: the bot's fight budget is a known limit). For the story's
+ * curve (DF-16, `kit.js curve`, `tests/deathmap.test.js`).
+ * @param {import('../../src/data/levels/index.js').Level} level
+ * @param {Sim} start @param {Input[]} plan A winning plan from `start`.
+ * @param {{runs: number, seed?: number, reaction?: number, jitter?: number, deadline?: number}} o
+ * @returns {{deaths: number, runs: number}} `runs` played (fewer past the `deadline`).
+ */
+export function stageDeaths(level, start, plan, o) {
+  const arena = level.boss ? Math.floor(level.boss.arena[0] / ROOM_W) : Infinity;
+  const slices = slicePlan(start, plan).filter((sl) => sl.room < arena);
+  let deaths = 0;
+  let runs = 0;
+  for (let k = 0; k < o.runs && performance.now() < (o.deadline ?? Infinity); k++, runs++)
+    for (const sl of slices) {
+      const s = structuredClone(sl.start);
+      const before = s.deaths;
+      const r = bot(s, {
+        reaction: o.reaction ?? 0.12,
+        jitter: o.jitter ?? 2,
+        maxNodes: 60000,
+        searchBudget: 150000,
+        maxRetries: 8,
+        seed: (o.seed ?? 1) + k * 1000 + sl.room,
+        maxTime: Math.max(120, (2 * sl.inputs.length) / 60),
+        plan: sl.inputs,
+        goal: sl.goal,
+        restart: sl.start,
+      });
+      deaths += r.deaths - before;
+    }
+  return { deaths, runs };
 }
