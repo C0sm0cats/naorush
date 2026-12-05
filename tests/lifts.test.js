@@ -100,6 +100,56 @@ describe('lifts', () => {
     expect(s.hero.y).toBe(3);
   });
 
+  it('walks a rider off the Gaine technique’s last deck onto the quay, right held alone (JN-19)', () => {
+    // A deck at its top flush with the quay left the rider pushing against the quay's rim at
+    // x 110.38 everywhere but at the very peak (a deck a hair under the rim is a wall): the
+    // quay now sits a tile under the top, so holding right steps off onto it around the top.
+    const level = LEVELS.find((l) => l.id === 'parking');
+    if (!level) throw new Error('no parking');
+    const room = level.rooms.indexOf('Gaine technique');
+    const lifts = (level.lifts ?? [])
+      .map((l, li) => ({ ...l, li }))
+      .filter((l) => Math.floor(l.x / 20) === room);
+    expect(lifts.length).toBeGreaterThan(0);
+    const last = lifts.reduce((a, b) => (b.x > a.x ? b : a));
+    const w = last.w ?? 2;
+    const period = last.period ?? 5;
+    const top = Math.max(last.y, last.top);
+    const peak = top === last.top ? period / 2 : 0;
+    const quay = Math.ceil(last.x + w - 1e-6);
+    // Riding up mid-deck with right held from 1.5 s before the top, or already pressed
+    // against the quay's side up to 0.4 s after it (the old deck let one through only at
+    // the very peak).
+    const tries = [
+      ...[-1.5, -1, -0.5, -0.25, 0].map((off) => ({ off, x: w / 2 - HERO.w / 2 })),
+      ...[-1, -0.5, 0, 0.25, 0.4].map((off) => ({ off, x: w - HERO.w - 0.01 })),
+    ];
+    for (const hero of HEROES)
+      for (const { off, x } of tries) {
+        const s = createSim(level, hero);
+        s.doorOpen = true;
+        while (s.time < peak + 2 * period + off - 1 / 120) step(s, IDLE);
+        const deck = s.things.filter((t) => t.kind === 'lift')[last.li];
+        Object.assign(s.hero, {
+          x: deck.x + x,
+          y: deck.y,
+          vx: 0,
+          vy: 0,
+          state: 'ground',
+          invuln: 0,
+        });
+        s.onLift = deck;
+        for (let i = 0; i < 90 && !(s.hero.state === 'ground' && s.hero.x >= quay); i++)
+          step(s, { ...IDLE, right: true });
+        const why = `${hero}, ${off} s from the top, ${x.toFixed(2)} on the deck: x ${s.hero.x.toFixed(2)}, y ${s.hero.y.toFixed(2)}`;
+        expect(s.deaths, why).toBe(0);
+        expect(s.onLift, why).toBe(null);
+        expect(s.hero.state, why).toBe('ground');
+        expect(s.hero.x, why).toBeGreaterThanOrEqual(quay);
+        expect(FLOORS, why).toContain(tileAt(s, Math.floor(s.hero.x), Math.round(s.hero.y) - 1));
+      }
+  });
+
   it('never lifts a hero standing over the shaft before the deck reaches the feet', () => {
     // A hero at the very edge of a ledge, a quarter of a tile over a shaft, as a deck rises
     // up it and comes back: no step-up from the side, so never pulled up ahead of the deck.

@@ -116,6 +116,25 @@ const FEET_LOW = 0.85;
 const HUD_SPARE = 0.6;
 /** Most of the screen height the HUD band may take (a guard against bad measures). */
 const HUD_MAX = 0.25;
+/**
+ * JN-18: the top TOP_BAND of the screen belongs to the HUD and what shows under it (the
+ * toast, a speech bubble held on screen): the followed hero's head (HERO_H tall, world.js
+ * HERO.h) never goes into it, even right under a low ceiling with a drop ahead (Parking,
+ * Passerelle); the look down at a drop ahead (GP-6) gives way. A PC's toast holds on one
+ * line (112 px of 720); an upright phone's takes up to three (156 px of 915), but there
+ * the view never pulls back (RA-8): TOP_BAND_UPRIGHT keeps the head under the HUD and a
+ * two-line toast; at the rim of a deep pit, the top of its cables stays over the touch
+ * pads first (AV-21), the head still under the HUD's pills (TOP_HUD).
+ */
+const TOP_BAND = 0.18;
+const TOP_BAND_UPRIGHT = 0.145;
+const TOP_HUD = 0.07;
+const HERO_H = 1.62;
+/**
+ * ...for which the top edge may rise this much over its usual ceiling cap (CEILING_SHOW),
+ * still short of the top of the ceiling slab (GP-3: 0.3 tile of it stays above).
+ */
+const HEAD_ROOF = 0.14;
 
 /**
  * Visible height (tiles) for the follow camera. A phone held upright gets its own
@@ -147,11 +166,34 @@ export function viewHeight(aspect, levelH, focus) {
  * the building, for a camera `dist` tiles away (the eye is above the target and
  * looks slightly down, or below it for a low angle).
  * @param {number} dist @param {number} [low] Low-angle amount (0–1).
+ * @param {number} [z] Depth of the plane met (the front of the building by default; 0
+ *   for the characters).
  */
-export function topReach(dist, low = 0) {
+export function topReach(dist, low = 0, z = FRONT_Z) {
   const e = EYE_UP - low * EYE_LOW;
   const pitch = Math.atan2(e, dist - TARGET_Z);
-  return e + (dist - FRONT_Z) * Math.tan(FOV / 2 - pitch);
+  return e + (dist - z) * Math.tan(FOV / 2 - pitch);
+}
+
+/**
+ * JN-18: lowest camera target (centre of the view) that keeps a head at world height
+ * `head` (on the characters' plane, z 0) under the top `band` share of a screen whose
+ * camera is `dist` tiles away.
+ * @param {number} head @param {number} dist @param {number} low @param {number} band
+ */
+export function headFloor(head, dist, low, band) {
+  return head + band * 2 * dist * TAN - topReach(dist, low, 0);
+}
+
+/**
+ * How far below the camera target the bottom edge of the screen meets the characters'
+ * plane (z 0), for a camera `dist` tiles away.
+ * @param {number} dist @param {number} low
+ */
+function bottomReach(dist, low) {
+  const e = EYE_UP - low * EYE_LOW;
+  const pitch = Math.atan2(e, dist - TARGET_Z);
+  return dist * Math.tan(FOV / 2 + pitch) - e;
 }
 
 /**
@@ -244,15 +286,18 @@ export function fallLook(vy) {
 /**
  * Visible height for a hero `y` (feet) at the rim of a drop whose bottom is at `drop`
  * (GP-6): the usual `baseH`, or taller (up to DROP_ZOOM times, never past the level)
- * when the hero's head and the bottom do not both fit.
+ * when the hero's head and the bottom do not both fit; on a wide screen (`band`), the
+ * head under the HUD band (JN-18).
  * @param {number | null | undefined} drop @param {number} y @param {number} baseH @param {number} levelH
+ * @param {boolean} [band]
  */
-export function dropHeight(drop, y, baseH, levelH) {
+export function dropHeight(drop, y, baseH, levelH, band = false) {
   if (drop === null || drop === undefined) return baseH;
-  return Math.max(
-    baseH,
-    Math.min(baseH * DROP_ZOOM, levelH + 1, y + DROP_HEAD - drop + DROP_SPARE),
+  const need = Math.max(
+    y + DROP_HEAD - drop + DROP_SPARE,
+    band ? (y + HERO_H - drop + DROP_SPARE) / (1 - TOP_BAND) : 0,
   );
+  return Math.max(baseH, Math.min(baseH * DROP_ZOOM, levelH + 1, need));
 }
 
 /**
@@ -441,7 +486,7 @@ export class Camera {
     const both = panel !== null && drop !== null;
     let fitH = peek
       ? Math.max(baseH, Math.min(baseH * PEEK_ZOOM, levelH + 1))
-      : dropHeight(drop, focus.y, baseH, levelH);
+      : dropHeight(drop, focus.y, baseH, levelH, aspect >= 1);
     if (both) fitH = threatHeight(panel.y, drop, fitH, baseH, levelH, aspect, pads);
     // IN-39: an upright phone pulls back while a jump's landing is out of the frame; the
     // pull is held to the end of the flight, never more, and let go on the floor.
@@ -530,9 +575,29 @@ export class Camera {
       this.y = Math.min(this.y, focus.y + (threat ? FEET_THREAT : FEET_LOW) * this.dist * TAN);
     this.dist += (dist - this.dist) * k;
     this.low += ((focus.low ?? 0) - this.low) * k;
-    // While the framing eases (zooming out, rising from a low angle), keep the sky out.
-    const under = Math.min(2 * this.dist * TAN * band, CEILING_SHOW);
-    this.y = Math.min(this.y, ceilingCap(this.dist, this.low, bounds) + under);
+    // JN-18: nor rises into the HUD band at the top (a drop ahead, a jump under a low
+    // ceiling); unless looking down on purpose.
+    const top = focus.y + pads + HERO_H;
+    let head = -Infinity;
+    if (follow && peek >= 0 && aspect >= 1) head = headFloor(top, this.dist, this.low, TOP_BAND);
+    else if (follow && peek >= 0) {
+      head = headFloor(top, this.dist, this.low, TOP_BAND_UPRIGHT);
+      // At a rim, the top of the cables (half a tile over `drop`) stays over the pads (AV-21).
+      if (drop !== null)
+        head = Math.max(
+          headFloor(top, this.dist, this.low, TOP_HUD),
+          Math.min(head, drop + 0.5 - pads + bottomReach(this.dist, this.low)),
+        );
+    }
+    this.y = Math.max(this.y, head);
+    // While the framing eases (zooming out, rising from a low angle), keep the sky out;
+    // a head under the ceiling may lift the top edge HEAD_ROOF higher, under the HUD.
+    const roof = ceilingCap(this.dist, this.low, bounds);
+    const under = Math.max(
+      Math.min(2 * this.dist * TAN * band, CEILING_SHOW),
+      Math.min(HEAD_ROOF, head - roof),
+    );
+    this.y = Math.min(this.y, roof + under);
     this.shake = Math.max(0, this.shake - dt * 2.5);
     const sx = (Math.random() - 0.5) * this.shake * 0.4;
     const sy = (Math.random() - 0.5) * this.shake * 0.4;

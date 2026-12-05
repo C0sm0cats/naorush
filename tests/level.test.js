@@ -662,6 +662,113 @@ describe('a notch harder before the roof (DF-16)', () => {
   });
 });
 
+describe('the parking, a tutorial that forgives (JN-20, DF-17)', () => {
+  // The clumsy bot died 1.9 times a run on the parking against 0.25 on LCP7 (f57c5b6): most
+  // were steps off a rim a beat late (the red car, the first cable pit, the Passerelle's
+  // stones, the Gaine technique's three decks). Each lesson stays, its first meeting gentler.
+  const IDLE = { left: false, right: false, up: false, down: false, jump: false, fire: false };
+  const parking = /** @type {import('../src/data/levels/index.js').Level} */ (
+    LEVELS.find((l) => l.id === 'parking')
+  );
+  const probe = createSim(parking, 'kevin');
+  const x0 = parking.rooms.indexOf('Places visiteurs') * ROOM_W;
+  // The two cars of the room, red car then van: runs of car blocks (`Q`) on the floor.
+  const floorRow = parking.map[parking.map.length - 1 - 3];
+  const cars = Array.from({ length: ROOM_W }, (_, i) => x0 + i)
+    .filter((c) => floorRow[c] === 'Q')
+    .reduce((runs, c) => {
+      const last = runs[runs.length - 1];
+      if (last && last[1] === c - 1) last[1] = c;
+      else runs.push([c, c]);
+      return runs;
+    }, /** @type {Array<[number, number]>} */ ([]));
+
+  it('Places visiteurs: Kévin and Charline reach the van from any take-off between x 44 and 45', () => {
+    // JN-20: from the red car, a take-off at x 44.4 bumped into the van's back and dropped
+    // into the cables; 44.6 made it. The van stands a tile closer: any take-off in the last
+    // tile of the car, or just past its rim, lands on its roof.
+    expect(cars.length).toBe(2);
+    const [car, van] = cars;
+    const rim = car[1] + 1;
+    for (const hero of HEROES)
+      for (let k = 0; k <= 10; k++) {
+        const from = rim - 1 + k / 10;
+        const s = createSim(parking, hero);
+        Object.assign(s.hero, { x: car[0], y: 4, vx: 0, vy: 0, state: 'ground', facing: 1 });
+        let i = 0;
+        while (s.hero.x < from && i++ < 120) step(s, { ...IDLE, right: true });
+        let landed = false;
+        for (let j = 0; j < 120 && !s.deaths && !landed; j++) {
+          step(s, { ...IDLE, right: true, jump: j < 30 });
+          landed = j > 2 && s.hero.state === 'ground';
+        }
+        const why = `${hero}, take-off at x ${from.toFixed(1)}: ${s.hero.x.toFixed(2)}, ${s.hero.y.toFixed(2)}`;
+        expect(s.deaths, why).toBe(0);
+        expect(s.hero.y, why).toBe(4);
+        expect(s.hero.x + HERO.w, why).toBeGreaterThan(van[0]);
+      }
+  });
+
+  it('Places visiteurs: stepping off the red car without jumping lands on the floor, a tile down', () => {
+    // Nine of the clumsy bot's 38 deaths: a step off the car's rim, a beat late, into the
+    // cables between the cars. Cables are the first pit's lesson; here the floor is whole
+    // (a dip beside a car would make a two-tile wall).
+    const [car, van] = cars;
+    for (let c = car[1] + 1; c < van[0]; c++) expect(tileAt(probe, c, 2), `${c}`).toBe(TILE.SOLID);
+    for (const hero of HEROES) {
+      const s = createSim(parking, hero);
+      Object.assign(s.hero, { x: car[1] - 0.5, y: 4, vx: 0, vy: 0, state: 'ground', facing: 1 });
+      for (let i = 0; i < 90 && !s.deaths; i++) step(s, { ...IDLE, right: i < 20 });
+      expect(s.deaths, hero).toBe(0);
+      expect(s.hero.state, hero).toBe('ground');
+      expect(s.hero.y, hero).toBe(3);
+    }
+  });
+
+  it('keeps every lesson: cables in the first pit, under the Passerelle and the Gaine technique', () => {
+    // Softer, never emptied: each of these rooms still has live cables to jump over.
+    for (const name of ['Allée des archives', 'Passerelle', 'Gaine technique']) {
+      const a = parking.rooms.indexOf(name) * ROOM_W;
+      const cables = Array.from({ length: ROOM_W }, (_, i) => a + i).filter((c) =>
+        [1, 2].some((r) => tileAt(probe, c, r) === TILE.HAZARD),
+      );
+      expect(cables.length, name).toBeGreaterThan(0);
+    }
+    const gaine = parking.rooms.indexOf('Gaine technique');
+    const decks = (parking.lifts ?? []).filter((l) => Math.floor(l.x / ROOM_W) === gaine);
+    expect(decks.length).toBe(2);
+    // One deck up while the other comes down, side by side: a step across, never a leap.
+    expect(decks[0].x + (decks[0].w ?? 2)).toBe(decks[1].x);
+    expect(decks[0].y).toBe(decks[1].top);
+  });
+
+  it('LCP7, Espace Business: a notch up, the parking’s cable pit two tiles wide, cleared running', () => {
+    // With the parking at 0.45 deaths a run, LCP7 (0.25) had to rise past 0.9 × that: the
+    // cable pit the parking teaches, wider, after the Cafétéria's badge (0.55 a run).
+    const x0 = LCP7.rooms.indexOf('Espace Business') * ROOM_W;
+    const lcp7 = createSim(LCP7, 'kevin');
+    const pit = Array.from({ length: ROOM_W }, (_, i) => x0 + i).filter(
+      (c) => tileAt(lcp7, c, 1) === TILE.HAZARD,
+    );
+    expect(pit.length).toBe(2);
+    expect(pit[1] - pit[0]).toBe(1);
+    const badge = lcp7.things.filter((t) => t.kind === 'checkpoint' && t.x < pit[0]).pop();
+    expect(badge && pit[0] - badge.x, 'a badge a room or so before').toBeLessThan(2 * ROOM_W);
+    for (const hero of HEROES) {
+      const s = createSim(LCP7, hero);
+      Object.assign(s.hero, { x: pit[0] - 5, y: 3, vx: 0, state: 'ground', facing: 1 });
+      for (let i = 0; i < 120 && s.hero.x < pit[0] - HERO.w - 0.3; i++)
+        step(s, { ...IDLE, right: true });
+      for (let j = 0; j < 90 && !s.deaths; j++) {
+        step(s, { ...IDLE, right: true, jump: j < 14 });
+        if (j > 2 && s.hero.state === 'ground') break;
+      }
+      expect(s.deaths, hero).toBe(0);
+      expect(s.hero.x, hero).toBeGreaterThan(pit[1] + 1 - HERO.w);
+    }
+  });
+});
+
 describe('a hero in front of the scenery (JN-15)', () => {
   it('COPIL, Salle Erdre: the glass block never hides more than a quarter of a hero leaning on it', () => {
     // Every solid tile is built out to z 1.4, in front of the hero (z 0 to 0.3): a block

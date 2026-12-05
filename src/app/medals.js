@@ -38,7 +38,7 @@ import { load, store } from './storage.js';
  */
 export const REFERENCE = {
   parking: { kevin: 44.2, charline: 39.7 },
-  lcp7: { kevin: 53, charline: 41.8 },
+  lcp7: { kevin: 53.9, charline: 41.8 },
   ts: { kevin: 116.4, charline: 107.5 },
   copil: { kevin: 50.7, charline: 43.4 },
   rooftop: { kevin: 122.8, charline: 112.4 },

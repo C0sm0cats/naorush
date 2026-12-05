@@ -13,19 +13,19 @@ Ordre d’apparition des dangers dans l’histoire (première salle) : câbles, 
 
 Le tutoriel : chaque danger de base apparaît seul, avec sa bulle d’aide.
 
-- **Courbe** (dangers par salle) : 0 · 2 · 2 · 1 · 2 · 1 · 1 · 2 · 3 · 1 · 1, moyenne 1,45. Montée douce, sommet aux Sprinklers, repos aux Ascenseurs.
-- **Moment mémorable** : la Gaine technique, trois monte-charges à contretemps au-dessus d’une fosse de câbles.
+- **Courbe** (dangers par salle) : 0 · 2 · 1 · 1 · 2 · 1 · 1 · 2 · 3 · 1 · 1, moyenne 1,36. Montée douce, sommet aux Sprinklers, repos aux Ascenseurs. Un tutoriel qui pardonne (DF-17) : le bot maladroit y meurt 0,45 fois par partie (1,9 avant), chaque leçon gardée mais rencontrée plus doucement.
+- **Moment mémorable** : la Gaine technique, deux monte-charges côte à côte, à contretemps, au-dessus d’une fosse de câbles.
 - **Gag propre** : le Directeur de Projets a oublié son badge sur son bureau et entre avec un badge visiteur ; affiches « covoiturage » et « note de frais » au mur. ⚠️ Aucun gag de décor (le parking n’a pas d’objet-gag, `planJokes` ne couvre pas l’ambiance `dawn`).
-- **Temps le plus rapide** : Kévin 45 s · Charline 39,7 s.
+- **Temps le plus rapide** : Kévin 44,2 s · Charline 39,7 s.
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 | Entrée B2 | Les premiers pas entre les voitures | Saut sur le toit d’une voiture, accroche au mur de 3 cases (deux bulles) | Rien | — | Toute la salle, badge Chronotime dès x 5 | — |
-| 1 | Allée des archives | Le premier collègue en call et la première fosse | CR : le collègue file en réunion ; câbles à nu (bulles) | Sauter la fosse de câbles | Deux secrets dans la même salle | Badge x 29, café | Kévin : niche derrière deux cartons (x 25). Charline : rebord au-dessus de la fosse (x 35, y 8) |
-| 2 | Places visiteurs | Les voitures servent de marches au-dessus des câbles | L’aspirateur fait tremplin (bulle) | Fosse de câbles entre deux voitures | Le tremplin mène aux tickets du haut | Après la fosse | — |
+| 1 | Allée des archives | Le premier collègue en call et la première fosse | CR : le collègue file en réunion ; câbles à nu (bulles) | Sauter la fosse de câbles, large d’une case (DF-17) | Deux secrets dans la même salle | Badge x 29, café | Kévin : niche derrière deux cartons (x 25). Charline : rebord au-dessus de la fosse (x 35, y 8) |
+| 2 | Places visiteurs | Les voitures servent de marches | L’aspirateur fait tremplin (bulle) | Sauter de la voiture rouge à la camionnette, trois cases plus loin (JN-20 : tout appel entre x 44 et 45 passe) ; qui tombe atterrit sur le sol, une marche plus bas | Le tremplin mène aux tickets du haut | Entre les voitures | — |
 | 3 | Monte-charge | Le premier ascenseur | Monter sur le monte-charge (bulle) | Rien de dangereux | Une flaque en haut du bloc (sol glissant, sans danger autour) | Toute la salle, badge x 72 en haut du bloc | — |
-| 4 | Passerelle | Une passerelle à trous au-dessus d’une longue fosse de câbles | — | Collègue au départ, puis sauts entre petites plates-formes | — | Le bloc du départ, avant le collègue | — |
-| 5 | Gaine technique | Trois monte-charges à contretemps | — | Passer de l’un à l’autre au-dessus des câbles, une case entre deux nacelles (la première et la dernière accostent les blocs) | Les nacelles se croisent | Badge x 95, huit cases avant la fosse | — |
+| 4 | Passerelle | Une passerelle à trous au-dessus d’une longue fosse de câbles | — | Collègue au départ, puis sauts de deux cases entre deux plates-formes de trois cases (DF-17) | — | Le bloc du départ, avant le collègue | — |
+| 5 | Gaine technique | Deux monte-charges à contretemps, côte à côte | — | Passer de l’un à l’autre au-dessus des câbles quand ils se croisent (DF-17) ; la première accoste le bloc, la seconde arrive une case au-dessus du quai : droite tenue, on y descend (JN-19) | Les nacelles se croisent | Badge x 95, huit cases avant la fosse | — |
 | 6 | Bornes de recharge | Monter sur le quai de recharge | — | Aspirateur enfermé : tremplin vers le bloc de 3 cases (ou accroche) | — | Avant le quai | — |
 | 7 | Rampe d’accès | Une rampe en escalier, un stagiaire en haut | — | Stagiaire qui fonce, puis fosse de câbles | ⚠️ Premier stagiaire, sans bulle (elle n’arrive qu’en LCP7, salle 2) | — | — |
 | 8 | Sprinklers | Un couloir de trois douches | Sprinkler : il goutte, puis il arrose (bulle) | Passer entre deux douches | Les tickets sont sous les sprinklers | Avant le premier | — |
@@ -36,10 +36,10 @@ Le tutoriel : chaque danger de base apparaît seul, avec sa bulle d’aide.
 
 Le bureau : les pièges d’Open space (fauteuils, tiroirs, trappes, imprimantes) et l’affiche de Céline Dion.
 
-- **Courbe** : 1 · 3 · 1 · 3 · 2 · 4 · 4 · 7 · 4 · 3 · 0 · 2, moyenne 2,83. Deux vagues (salles 1–3, puis 5–9) séparées par la salle de réunion, sommet au Couloir technique (DF-16), repos à la Cafétéria avant l’Espace Business.
+- **Courbe** : 1 · 3 · 1 · 3 · 2 · 4 · 4 · 7 · 4 · 3 · 0 · 3, moyenne 2,92. Deux vagues (salles 1–3, puis 5–9) séparées par la salle de réunion, sommet au Couloir technique (DF-16), repos à la Cafétéria avant l’Espace Business.
 - **Moment mémorable** : le Coin imprimantes, où les places pour le concert de Céline Dion attendent sur une étagère entre deux imprimantes (trophée « Pour Céline »).
 - **Gag propre** : l’affiche du concert de Céline Dion et la réplique « Si c’est pour Céline Dion, on va faire le maximum ! » ; le tableau « Congés » du Directeur de Projets dans la première salle.
-- **Temps le plus rapide** : Kévin 53 s · Charline 41,8 s.
+- **Temps le plus rapide** : Kévin 53,9 s · Charline 41,8 s.
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ Le bureau : les pièges d’Open space (fauteuils, tiroirs, trappes, imprimantes
 | 8 | Cabines téléphoniques | Deux collègues en call autour de dalles au-dessus des câbles | — | CR, dalles mortelles | — | — | — |
 | 9 | Archives | Deux étages : les étagères ou la niche | — | Stagiaire et classeurs en haut | Les classeurs tombent du plafond | Badge x 198 | Kévin : niche derrière les cartons (x 188) |
 | 10 | Cafétéria | La pause : tickets, café, ramette | — | Rien | — | Toute la salle | — |
-| 11 | Espace Business | Le bon de commande sur une étagère gardée | — | Bonbonne qui roule, collègue, porte ouverte par le lecteur | La bonbonne dévale quand on prend le bon | — | — |
+| 11 | Espace Business | Le bon de commande sur une étagère gardée | — | Une fosse de câbles de deux cases avant l’étagère (DF-17 : un cran de plus que le parking, la fosse qu’il apprend), bonbonne qui roule, collègue, porte ouverte par le lecteur | La bonbonne dévale quand on prend le bon | — | — |
 
 ## 3. Technologies & Services (`ts`)
 
@@ -201,4 +201,4 @@ Le centre des congrès : gradins, scène, régie et cocktail.
 | 11 | Vestiaire | Collègue et visio | — | CR, invitations d’en haut | — | Badge x 235 | — |
 | 12 | Photo de groupe | Les gradins de la photo, la sortie au sommet | — | Stagiaire, collègue, dalles de plafond | La sortie est en haut des gradins | — | — |
 
-⚠️ Manques : les Loges (5) et la Régie son (7) reprennent les trappes ou dalles au-dessus des câbles des Archives de direction (COPIL) et du Faux plancher (T&S) ; la Scène (6) reprend les trois nacelles à contretemps du parking (Gaine technique) et du toit.
+⚠️ Manques : les Loges (5) et la Régie son (7) reprennent les trappes ou dalles au-dessus des câbles des Archives de direction (COPIL) et du Faux plancher (T&S) ; la Scène (6) reprend les nacelles à contretemps du parking (Gaine technique) et du toit.

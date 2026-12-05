@@ -1401,7 +1401,10 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
    * @type {Record<string, {pc?: string, kevin?: string, charline?: string}>}
    */
   const OPEN = {
-    parking: { charline: '19/44, 43 %' },
+    // Tour 15, new Parking (DF-14): Charline's van → vacuum bounce → x 63.5 chain is 11.6
+    // tiles long, past a PC view's lead and half-width (9 tiles) at take-off; Kévin's are
+    // 4 tiles from a standstill, 0.02 to 0.3 tile past the upright edge (and a bounce).
+    parking: { pc: 'Charline 1/42', kevin: '7/57, 12 %', charline: '20/42, 48 %' },
     lcp7: { charline: '23/44, 52 %' },
     ts: { kevin: '23/227, 10.1 %', charline: '26/182, 14 %' },
     copil: { kevin: '12/62, 19 %', charline: '24/47, 51 %' },
@@ -1493,5 +1496,123 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
         );
       }
     });
+  });
+});
+
+describe('the hero stays under the HUD band, clear of the toast and bubbles (JN-18)', () => {
+  // Parking, Passerelle (?stage=0&room=4): a walkway at y 8 under the ceiling (y 10),
+  // the cables 6 tiles down. Measured in the game (tour 15): the HUD pills end 56 px down,
+  // a toast starts 66 px down: one line on a PC (bottom at 112 px of 720); on an upright
+  // phone, kept clear up to two lines (132 px of 915; camera.js TOP_BAND_UPRIGHT, RA-8,
+  // AV-21), at the rim of a deep pit only under the pills (64 px: its cables stay over the
+  // touch pads first, AV-21). A two-line speech bubble is 56 px tall, kept 8 px from the top.
+  const PARKING = LEVELS[0];
+  const KEYS = /** @type {const} */ (['left', 'right', 'up', 'down', 'jump', 'fire']);
+  const ROUTES = /** @type {Record<string, string>} */ (
+    JSON.parse(readFileSync(new URL('./camera-routes.json', import.meta.url), 'utf8'))
+  );
+  const DEVICES = /** @type {const} */ ([
+    ['pc', 1280, 720, 0, 112],
+    ['portrait', 412, 915, 1.1, 132],
+  ]);
+  const BUBBLE = 56;
+  const PILLS = 64;
+  /** The band a head stays under: the pills only at a rim, on an upright phone. */
+  const bandAt = (
+    /** @type {number} */ W,
+    /** @type {number} */ H,
+    /** @type {number} */ band,
+    /** @type {number | null} */ drop,
+  ) => (W < H && drop !== null ? PILLS : band);
+  /** Pixels from the top of an `H`-px-high screen. @param {Float32Array} m @param {number[]} p @param {number} H */
+  const top = (m, p, H) => ((1 - ndc3(m, p)) / 2) * H;
+
+  it('keeps the head under the band and the bubble above it, every frame of a pass, PC and upright', () => {
+    expect(PARKING.rooms[4]).toBe('Passerelle');
+    for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
+      const s = createSim(PARKING, hero);
+      const bounds = { w: s.w, h: s.h, sky: 0 };
+      const views = DEVICES.map(([name, W, H, lift, band]) => {
+        const cam = new Camera();
+        cam.snap(s.hero.x, s.hero.y + 3);
+        return { name, W, H, lift, band, cam, frames: 0, under: 0 };
+      });
+      let f = 0;
+      for (const run of ROUTES[`parking ${hero}`].split(' ')) {
+        const [bits, n] = run.split('*').map(Number);
+        const inp = /** @type {import('../src/game/sim.js').Input} */ (
+          Object.fromEntries(KEYS.map((k, i) => [k, Boolean(bits & (1 << i))]))
+        );
+        for (let k = 0; k < n; k++) {
+          f++;
+          step(s, inp);
+          const h = s.hero;
+          const drop = dropAhead(s);
+          const ceiling = ceilingThreat(s);
+          const mid = h.x + HERO.w / 2;
+          for (const v of views) {
+            const land = h.state === 'air' && v.W < v.H ? landingProbe(s) : null;
+            const focus = {
+              x: mid,
+              y: h.y - v.lift,
+              facing: h.facing,
+              peek: h.peek ?? 0,
+              drop,
+              ceiling,
+              pads: v.lift,
+              land,
+            };
+            const m = v.cam.update(1 / 60, v.W / v.H, focus, bounds).viewProj;
+            if (mid < 80 || mid > 100 || h.state === 'dead') continue;
+            v.frames++;
+            const tag = `${hero} ${v.name} frame ${f} at ${h.x.toFixed(2)},${h.y.toFixed(2)}`;
+            const head = top(m, [mid, h.y + HERO.h, 0], v.H);
+            expect(head, `${tag}: head under the HUD and the toast`).toBeGreaterThanOrEqual(
+              bandAt(v.W, v.H, v.band, drop),
+            );
+            if (head < v.band) v.under++;
+            // The bubble's tail (main.js bubbleAnchor, 2.1 over the feet), kept 8 px from
+            // the top: its bottom stays over the head.
+            const tail = top(m, [mid, h.y + 2.1, 0], v.H);
+            expect(Math.max(tail, 8 + BUBBLE), `${tag}: bubble`).toBeLessThanOrEqual(head);
+          }
+        }
+      }
+      for (const v of views) {
+        expect(v.frames, `${hero} ${v.name}: a pass`).toBeGreaterThan(100);
+        // Under the toast's two lines but at the rim of the deepest pit: a few frames only.
+        expect(v.under / v.frames, `${hero} ${v.name}: under the toast`).toBeLessThanOrEqual(0.05);
+      }
+    }
+  });
+
+  it('keeps the head under the band standing anywhere on the walkway, a drop ahead or not', () => {
+    const s = sim(PARKING, 'kevin');
+    const bounds = { w: s.w, h: s.h, sky: 0 };
+    let spots = 0;
+    for (let c = 80; c < 100; c++) {
+      if (!solid(s, c, 7) || solid(s, c, 8)) continue;
+      for (const facing of [1, -1]) {
+        Object.assign(s.hero, {
+          x: c + 0.5 - HERO.w / 2,
+          y: 8,
+          vx: 0,
+          vy: 0,
+          facing,
+          state: 'ground',
+        });
+        spots++;
+        for (const [name, W, H, lift, band] of DEVICES) {
+          const drop = dropAhead(s);
+          const focus = { x: c + 0.5, y: 8 - lift, facing, drop, pads: lift };
+          const { out } = settle(W / H, focus, bounds);
+          const head = top(out.viewProj, [c + 0.5, 8 + HERO.h, 0], H);
+          expect(head, `${name} column ${c} facing ${facing}`).toBeGreaterThanOrEqual(
+            bandAt(W, H, band, drop),
+          );
+        }
+      }
+    }
+    expect(spots).toBeGreaterThan(10);
   });
 });

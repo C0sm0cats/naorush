@@ -437,13 +437,14 @@ describe('targeting kit (IN-0)', () => {
 
   it('deaths --witness --json lists every death with its room, cause and link (ST-11)', () => {
     // The details used to exist only in `witness`, which plays the same runs again (the
-    // roof: 37 more minutes). One parking run of Kévin, ≈ 10 s.
+    // roof: 37 more minutes). Two parking runs of Charline, ≈ 20 s (since DF-17 the clumsy
+    // Kévin crosses the parking without a death).
     const script = fileURLToPath(new URL('../scripts/kit.js', import.meta.url));
-    const args = ['deaths', '--stage=0', '--hero=k', '--runs=1', '--slice', '--witness'];
+    const args = ['deaths', '--stage=0', '--hero=c', '--runs=2', '--slice', '--witness'];
     const text = execFileSync(process.execPath, [script, ...args, '--json', '--no-cache'], {
       encoding: 'utf8',
     });
-    const hero = JSON.parse(text).heroes.kevin;
+    const hero = JSON.parse(text).heroes.charline;
     /** @type {import('./kit/witness.js').Witnessed[]} */
     const list = hero.witnessed;
     expect(list.length).toBe(hero.deaths);
@@ -452,7 +453,7 @@ describe('targeting kit (IN-0)', () => {
       expect(d.room).toBeGreaterThanOrEqual(0);
       expect(typeof d.cause).toBe('string');
       expect(Object.keys(d.seen).sort()).toEqual(['pc', 'portrait']);
-      expect(d.link).toBe(`?stage=0&room=${d.room}&hero=k&freeze=1`);
+      expect(d.link).toBe(`?stage=0&room=${d.room}&hero=c&freeze=1`);
     }
     // The rooms' counts are the same deaths.
     /** @type {Array<{room: number, unwitnessed: number}>} */
