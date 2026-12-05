@@ -117,18 +117,25 @@ function liftAt(l, time, n) {
 const PROBE_BOX = { x: 0, y: 0 };
 
 /**
- * Follows the hero's flight from now, the keys held as they are (`dir`, `jump`), and
- * tells where and how it ends: `safe` (a floor, a lift, a ledge to hang from), `heart`
- * (a drop over FLIGHT.hurt) or `lethal` (live cables, the void). On the floor, a walk
- * off the rim ahead (within LANDING.walk tiles, moving) is followed the same way, so the
- * cost reads before the drop. `none`: hanging, climbing, dead, standing, or no drop.
+ * Follows the hero's flight from now, the keys held as they are (`dir`, `jump`, `down`),
+ * and tells where and how it ends: `safe` (a floor, a lift, a ledge to hang from, or a
+ * hard landing that costs nothing: « Détendu », still blinking from a blow), `heart` (a
+ * drop over FLIGHT.hurt) or `lethal` (live cables, the void, or a hard landing on the
+ * last heart). On the floor, a walk off the rim ahead (within LANDING.walk tiles,
+ * moving) is followed the same way, so the cost reads before the drop. `none`: hanging,
+ * climbing, dead, standing, or no drop.
+ *
+ * By default the keys are those of the last step (sim.js `dirHeld`, `jumpHeld`,
+ * `downHeld`), as the simulation will most likely see them next (RV-19, RV-21, QA-12):
+ * a jump let go early, a blow with no key held, « bas » held past a ledge.
  * @param {Sim} s
- * @param {number} [dir] Held direction (-1, 0, 1); by default the way the hero moves.
- * @param {boolean} [jump] Jump key held; by default as on the last step.
+ * @param {number} [dir] Held direction (-1, 0, 1).
+ * @param {boolean} [jump] Jump key held.
+ * @param {boolean} [down] Down held: no ledge is caught (as step()).
  * @param {typeof LANDED} [out]
  * @returns {typeof LANDED}
  */
-export function landingProbe(s, dir, jump, out = LANDED) {
+export function landingProbe(s, dir, jump, down, out = LANDED) {
   const hero = s.hero;
   const st = s.stats;
   const feet = hero.y;
@@ -142,8 +149,9 @@ export function landingProbe(s, dir, jump, out = LANDED) {
     vx = hero.vx,
     vy = hero.vy;
   if (ground0 && Math.abs(vx) < LANDING.moving) return out;
-  const d = dir ?? (Math.abs(vx) > 0.1 ? Math.sign(vx) : 0);
+  const d = dir ?? s.dirHeld ?? (Math.abs(vx) > 0.1 ? Math.sign(vx) : 0);
   const held = jump ?? Boolean(s.jumpHeld);
+  const grab = !(down ?? Boolean(s.downHeld));
   let facing = d || hero.facing;
   let spring = Boolean(hero.spring);
   let air = !ground0;
@@ -212,7 +220,9 @@ export function landingProbe(s, dir, jump, out = LANDED) {
         }
       }
     if (!Number.isNaN(deck)) {
-      if (air) return settle(out, cost(top - deck), 'lift', x, land, top - deck, feet, n);
+      // QA-11: a deck never costs a heart, however high the drop (step() lands on it
+      // without a check).
+      if (air) return settle(out, 'safe', 'lift', x, land, top - deck, feet, n);
       y = land;
       vy = 0;
     } else if (!blocked(s, x, ny, HERO.w, HERO.h)) {
@@ -223,7 +233,7 @@ export function landingProbe(s, dir, jump, out = LANDED) {
       }
     } else if (vy < 0) {
       y = Math.floor(ny) + 1;
-      if (air) return settle(out, cost(top - y), 'floor', x, y, top - y, feet, n);
+      if (air) return settle(out, cost(s, top - y, n), 'floor', x, y, top - y, feet, n);
       vy = 0;
     } else {
       y = Math.floor(ny + HERO.h - 1e-6) - HERO.h - 1e-4;
@@ -231,7 +241,7 @@ export function landingProbe(s, dir, jump, out = LANDED) {
     }
     if (air) top = Math.max(top, y);
     if (d) facing = d;
-    if (air && vy < 3) {
+    if (air && vy < 3 && grab) {
       const ledge = ledgeTop(s, x, y, facing);
       if (!Number.isNaN(ledge)) {
         // Hanging there, are the feet in live cables? (step() checks them after the grab.)
@@ -263,8 +273,19 @@ function cablesTop(s) {
   return PROBE_BOX.y;
 }
 
-/** @param {number} fall @returns {LandingCost} */
-const cost = (fall) => (fall > FLIGHT.hurt ? 'heart' : 'safe');
+/**
+ * What a landing after a drop of `fall` tiles, `n` steps from now, costs (QA-11, as
+ * world.js hurt()): nothing up to FLIGHT.hurt, in « Détendu » (no heart is ever lost) or
+ * while the hero still blinks from a blow then; the last heart, the game.
+ * @param {Sim} s @param {number} fall @param {number} n
+ * @returns {LandingCost}
+ */
+function cost(s, fall, n) {
+  if (fall <= FLIGHT.hurt || s.assist) return 'safe';
+  const hero = s.hero;
+  if (hero.invuln - n * DT > 1e-9) return 'safe';
+  return hero.hearts <= 1 ? 'lethal' : 'heart';
+}
 
 /**
  * Whether the mark is worth showing for this answer: a death, or a landing more than

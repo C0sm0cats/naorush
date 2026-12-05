@@ -14,6 +14,7 @@ import {
 import { FLIGHT, LANDED, LANDING, landingProbe, markShown } from '../src/game/landing.js';
 import { LEVELS } from '../src/data/levels/index.js';
 import { HERO, TILE, createSim, step, tileAt } from '../src/game/sim.js';
+import { hurt } from '../src/game/world.js';
 import { IDLE, fill, input, room, run, runUntil, sim } from './mechanics-kit.js';
 
 /**
@@ -116,6 +117,154 @@ describe('landing probe (IN-28)', () => {
     }
     expect(s.things.some((t) => t.kind === 'lift')).toBe(true);
     expect(agree / n).toBeGreaterThanOrEqual(0.9);
+  });
+
+  /** Floor at y = 5 on both sides of a pit of live cables (columns 12 to 15). */
+  const E2 = room(30, [
+    ...fill('#', 1, 28, 3, 4),
+    ...fill(' ', 12, 15, 1, 4),
+    ...fill('^', 12, 15, 1, 1),
+  ]);
+
+  it('reads the keys as the game holds them: a jump let go too short shows the cross (RV-19)', () => {
+    // Running to the rim and jumping, « droite » let go 4 to 24 steps into the jump: the
+    // simulation brakes in the air and drops into the cables. The probe, as drawLanding
+    // calls it (no argument), says so; still holding « droite », the far side is reached.
+    for (const hero of /** @type {const} */ (['kevin', 'charline']))
+      for (const release of [4, 8, 12, 16, 20, 24, Infinity]) {
+        const s = sim(E2, hero);
+        Object.assign(s.hero, { x: 3, y: 5 });
+        for (let i = 0; i < 600 && s.hero.x + HERO.w < 11.9; i++) step(s, input({ right: true }));
+        /** @type {string} */
+        let told = '';
+        let shown = false;
+        for (let f = 0; f < 200; f++) {
+          step(s, input({ right: f < release, jump: true }));
+          if (f + 1 === (release === Infinity ? 6 : release + 6)) {
+            const p = landingProbe(s);
+            told = `${p.cost} ${p.kind}`;
+            shown = markShown(p);
+          }
+          if (s.hero.state === 'dead' || s.hero.state === 'hang') break;
+          if (f > 2 && s.hero.state === 'ground') break;
+        }
+        const tag = `${hero} release ${release}`;
+        if (release === Infinity) {
+          expect(s.hero.state, tag).not.toBe('dead');
+          expect(told.startsWith('safe'), `${tag}: ${told}`).toBe(true);
+        } else {
+          expect(s.hero.state, tag).toBe('dead');
+          expect(told, tag).toBe('lethal cables');
+          expect(shown, tag).toBe(true);
+        }
+      }
+  });
+
+  it('lets « bas » held drop past a ledge, as the simulation does (RV-21)', () => {
+    // A wall of 3 to the right of a pit of live cables: falling against it, the hands
+    // catch its top, unless « bas » is held.
+    const def = room(20, [
+      ...fill(' ', 6, 9, 1, 2),
+      ...fill('^', 6, 9, 1, 1),
+      ...fill('#', 10, 10, 3, 5),
+    ]);
+    for (const down of [false, true]) {
+      const s = sim(def);
+      Object.assign(s.hero, { x: 9.3, y: 5.2, state: 'air', fallFrom: 5.2, vx: 0, vy: 0 });
+      const keys = input({ right: true, down });
+      step(s, keys);
+      const p = landingProbe(s);
+      const told = [p.cost, p.kind, markShown(p)];
+      runUntil(s, keys, (x) => x.hero.state !== 'air', 120);
+      if (down) {
+        expect(told).toEqual(['lethal', 'cables', true]);
+        expect(s.hero.state).toBe('dead');
+      } else {
+        expect(told).toEqual(['safe', 'ledge', false]);
+        expect(s.hero.state).toBe('hang');
+      }
+    }
+  });
+
+  it('follows a blow with no key held, and a turn in the air, as the simulation does (QA-12)', () => {
+    // Knocked back towards a pit of live cables with no key held: the hero brakes in the
+    // air; the probe never shows the cross where the simulation lands safe.
+    const pit = room(24, [...fill(' ', 10, 15, 1, 2), ...fill('^', 10, 15, 1, 1)]);
+    let lies = 0,
+      n = 0;
+    for (let x = 6; x <= 9.41; x += 0.2) {
+      const s = sim(pit);
+      Object.assign(s.hero, { x, y: 3, state: 'ground', facing: -1 });
+      step(s, IDLE);
+      hurt(s, s.hero, 'hurt', x - 1);
+      const p = landingProbe(s);
+      runUntil(s, IDLE, (k) => k.hero.state === 'ground' || k.hero.state === 'dead', 200);
+      n++;
+      if ((p.cost === 'lethal') !== (s.hero.state === 'dead')) lies++;
+    }
+    expect(n).toBe(18);
+    expect(lies).toBe(0);
+    // A jump towards the pit, turned round in the air: back on the near floor, no cross.
+    const s = sim(pit);
+    Object.assign(s.hero, { x: 7.5, y: 3, state: 'ground', facing: 1 });
+    run(s, input({ right: true }), 10);
+    run(s, input({ right: true, jump: true }), 4);
+    /** @type {string[]} */
+    const told = [];
+    for (let i = 0; i < 120 && s.hero.state === 'air'; i++) {
+      step(s, input({ left: true, jump: true }));
+      if (i >= 1 && s.hero.state === 'air') told.push(landingProbe(s).cost);
+    }
+    expect(s.hero.state).toBe('ground');
+    expect(s.hero.x).toBeLessThan(10);
+    expect(told.length).toBeGreaterThan(5);
+    expect(told.filter((c) => c === 'lethal')).toEqual([]);
+  });
+
+  it('colours a hard landing by what it costs: the last heart, « Détendu », a blink, a lift (QA-11)', () => {
+    /**
+     * Probe then simulation, a 10-tile drop.
+     * @param {Partial<{hearts: number, assist: boolean, invuln: number}>} o
+     */
+    const fall = (o) => {
+      const s = sim(SHAFT);
+      s.assist = Boolean(o.assist);
+      dropFrom(s, 10);
+      Object.assign(s.hero, { hearts: o.hearts ?? 3, invuln: o.invuln ?? 0 });
+      const told = landingProbe(s).cost;
+      const hearts = s.hero.hearts;
+      runUntil(s, IDLE, (x) => x.hero.state !== 'air', 240);
+      const real = s.hero.state === 'dead' ? 'lethal' : s.hero.hearts < hearts ? 'heart' : 'safe';
+      return [told, real];
+    };
+    expect(fall({})).toEqual(['heart', 'heart']);
+    expect(fall({ hearts: 1 })).toEqual(['lethal', 'lethal']);
+    expect(fall({ hearts: 1, assist: true })).toEqual(['safe', 'safe']);
+    expect(fall({ assist: true })).toEqual(['safe', 'safe']);
+    expect(fall({ invuln: 1.4 })).toEqual(['safe', 'safe']);
+    // A blink that ends before the landing (44 steps down) still costs the heart.
+    expect(fall({ invuln: 0.3 })).toEqual(['heart', 'heart']);
+    // A lift deck, however far below: no heart (step() lands on it without a check).
+    const s = sim(room(20, [...fill(' ', 6, 13, 1, 2)], { lifts: [{ x: 8, y: 1, top: 1, w: 2 }] }));
+    step(s, IDLE);
+    Object.assign(s.hero, { x: 8.5, y: 9.3, state: 'air', fallFrom: 9.3, vx: 0, vy: 0 });
+    const p = landingProbe(s);
+    expect([p.kind, p.cost]).toEqual(['lift', 'safe']);
+    expect(p.fall).toBeGreaterThan(FLIGHT.hurt);
+    const hearts = s.hero.hearts;
+    runUntil(s, IDLE, (x) => x.hero.state !== 'air', 240);
+    expect(s.onLift).not.toBeNull();
+    expect(s.hero.hearts).toBe(hearts);
+    // The mark: red cross on the last heart, white chevron in « Détendu ».
+    camView.on = false;
+    const last = sim(SHAFT);
+    dropFrom(last, 10);
+    last.hero.hearts = 1;
+    drawLanding(fakeView(), [], last, 0);
+    expect(landingShown.cost).toBe('lethal');
+    last.assist = true;
+    drawLanding(fakeView(), [], last, 0);
+    expect(landingShown.cost).toBe('safe');
   });
 
   it('says nothing hanging, climbing or dead, and always answers in the same object', () => {
@@ -339,15 +488,69 @@ describe('footprints of the last try (IN-29)', () => {
     const { s } = failedTry();
     expect(trail.live).toBe(live);
     expect(trail.shown).toBe(shown);
-    // A new simulation (a restart): no trail of the old one.
+    // RV-24: the old run back at its badge, its prints on show...
+    runUntil(s, IDLE, back, 120);
+    expect(trail.since).toBeGreaterThanOrEqual(0);
+    /** @type {any[]} */
+    const before = [];
+    drawTrail(fakeView(), before, s);
+    expect(before.length).toBeGreaterThan(5);
+    // ...then a new simulation (a restart): drawn before its first step, no trail of the
+    // old one (the `trail.sim` guard); once tracked, none for either.
     const fresh = sim(room(30));
+    Object.assign(fresh.hero, { x: 3, y: 3 });
+    /** @type {any[]} */
+    const items = [];
+    drawTrail(fakeView(), items, fresh);
+    expect(items).toEqual([]);
     trackTrail(fresh);
     expect(trail.shownN).toBe(0);
     expect(trail.pending).toBe(false);
-    /** @type {any[]} */
-    const items = [];
     drawTrail(fakeView(), items, s);
+    drawTrail(fakeView(), items, fresh);
     expect(items).toEqual([]);
+    // The new run records in the same rings.
+    for (let i = 0; i < 90; i++) {
+      step(fresh, input({ right: true }));
+      trackTrail(fresh);
+    }
+    expect(trail.count).toBeGreaterThan(3);
+    expect(trail.live).toBe(live);
+    expect(trail.shown).toBe(shown);
+  });
+
+  it('leaves no print in the air after a jump off a lift (RV-20)', () => {
+    // A lift on the floor (x 10–12) rising to y 7; cables further right. Kévin walks on,
+    // rides up, jumps off to the left, lands, then walks into the cables.
+    const s = sim(
+      room(30, [...fill(' ', 18, 20, 1, 2), ...fill('^', 18, 20, 1, 1)], {
+        lifts: [{ x: 10, y: 3, top: 7, w: 2, period: 6 }],
+      }),
+    );
+    Object.assign(s.hero, { x: 8, y: 3 });
+    s.checkpoint = { x: 3, y: 3 };
+    /** @param {import('./mechanics-kit.js').Input} inp @param {(x: Sim) => boolean} until */
+    const play = (inp, until) => {
+      for (let i = 0; i < 900 && !until(s); i++) {
+        step(s, inp);
+        trackTrail(s);
+      }
+    };
+    play(input({ right: true }), (x) => Boolean(x.onLift));
+    play(IDLE, (x) => x.hero.y > 5.5);
+    const deck = s.hero.y;
+    expect(deck).toBeGreaterThan(5.5);
+    play(input({ left: true, jump: true }), (x) => x.hero.state === 'ground' && !x.onLift);
+    expect(s.hero.y).toBe(3);
+    play(input({ right: true }), (x) => x.hero.state === 'dead');
+    play(IDLE, (x) => x.hero.state === 'ground');
+    expect(trail.since).toBeGreaterThanOrEqual(0);
+    /** @type {number[]} */
+    const ys = [];
+    for (let j = 0; j < trail.shownN; j++) ys.push(trail.shown[j * 3 + 1]);
+    expect(ys.length).toBeGreaterThan(5);
+    // Every print on the floor, none where the deck was at the jump.
+    expect(ys.every((y) => y === 3)).toBe(true);
   });
 
   it('draws Kévin’s sneakers longer than Charline’s ballerinas', () => {

@@ -43,6 +43,7 @@ import { POSTER_LIST, renderPoster } from './gfx/posters.js';
 import { Renderer } from './gfx/renderer.js';
 import { consultLength } from './game/boss.js';
 import { DT, HERO, TILE, createSim, dropAhead, step, tileAt } from './game/sim.js';
+import { landingProbe } from './game/landing.js';
 import { ceilingThreat } from './game/world.js';
 
 /**
@@ -1364,6 +1365,12 @@ function frame(now) {
               drop: dropAhead(sim),
               ceiling: ceilingThreat(sim),
               pads: touchLift,
+              // IN-39: an upright phone pulls back to show where a jump lands (never at
+              // rest, never with reduced motion); the probe is the one drawLanding reads.
+              land:
+                !reducedMotion && h.state === 'air' && renderer.width < renderer.height
+                  ? landingProbe(sim)
+                  : null,
             });
   view.showcase = titleScene();
   if (screen !== 'title') document.body.classList.remove('title-out');

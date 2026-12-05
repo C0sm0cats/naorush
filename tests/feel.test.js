@@ -317,6 +317,9 @@ describe('deaths', () => {
   function drop(s, frames, tail) {
     /** @type {string | null} */
     let told = null;
+    /** RV-19: the probe as the game reads it (drawLanding: no argument, the keys held). */
+    /** @type {string | null} */
+    let game = null;
     /** @type {string | null} */
     let rim = null;
     /** @type {string | null} */
@@ -343,6 +346,7 @@ describe('deaths', () => {
         else if (rising || told === null) {
           rising = false;
           told = landingProbe(s, dir, inp.jump).cost;
+          game = landingProbe(s).cost;
           top = h.y;
         }
       } else if (started && (h.state === 'ground' || h.state === 'hang'))
@@ -351,7 +355,7 @@ describe('deaths', () => {
     return null;
     /** @param {string | null} real */
     function end(real) {
-      return real && told ? { real, told, rim } : null;
+      return real && told ? { real, told, game, rim } : null;
     }
   }
 
@@ -362,11 +366,13 @@ describe('deaths', () => {
     let n = 0,
       ok = 0,
       walks = 0,
-      before = 0;
+      before = 0,
+      game = 0;
     for (const level of LEVELS)
       for (const hero of HEROES) {
         const base = createSim(level, hero);
-        base.assist = true;
+        // Hearts to spare, not « Détendu »: a hard landing there costs nothing (QA-11).
+        base.maxHearts = base.hero.hearts = 99;
         for (let r = 1; r < base.h - 2; r++)
           for (let c = 1; c < base.w - 1; c++) {
             if (!solid(base, c, r - 1) || solid(base, c, r) || solid(base, c, r + 1)) continue;
@@ -400,6 +406,7 @@ describe('deaths', () => {
                   ok++;
                   t.ok++;
                 }
+                if (d.game === d.real) game++;
                 if (move === 'walk') {
                   walks++;
                   if (d.rim === d.real) before++;
@@ -412,6 +419,8 @@ describe('deaths', () => {
     note('Chute : marque juste', 'charline', `au bord ${((before / walks) * 100).toFixed(1)} %`);
     expect(n).toBeGreaterThan(1000);
     expect(ok / n).toBeGreaterThanOrEqual(0.95);
+    // RV-19: read as the game reads it (the keys of the last step), just as right.
+    expect(game / n, `${game} / ${n}`).toBeGreaterThanOrEqual(0.95);
     // Each cost, not only the many safe landings: the costly ones read too.
     for (const cost of ['safe', 'heart', 'lethal']) {
       expect(tally[cost]?.n, `${cost} ${JSON.stringify(tally)}`).toBeGreaterThan(20);

@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { LEVELS } from '../src/data/levels/index.js';
-import { HERO, createSim, dropAhead, step } from '../src/game/sim.js';
+import { HERO, createSim, dropAhead, slabDrop, step } from '../src/game/sim.js';
+import { landingProbe } from '../src/game/landing.js';
 import { solve } from '../src/game/solver.js';
 import { TILE, ceilingThreat, solid, tileAt } from '../src/game/world.js';
 import { IDLE, fill, input, room, sim } from './mechanics-kit.js';
@@ -696,6 +697,163 @@ describe('a ceiling panel about to fall is in view (JN-8)', () => {
   });
 });
 
+describe('a panel overhead and the cables under a loose slab, both in view (GP-11)', () => {
+  const PC = 16 / 9;
+  const UPRIGHT = 412 / 915;
+
+  it('finds what loose slabs at hand cover: cables, the void, a deep floor; nothing else', () => {
+    // Slabs at columns 6–8 (y 2) over cables (y 1); at 14–15 over a 1-tile hollow.
+    const def = room(24, [
+      ['S', 2, 3],
+      ...fill('-', 6, 8, 2, 2),
+      ...fill('^', 6, 8, 1, 1),
+      ...fill('-', 14, 15, 2, 2),
+      ...fill(' ', 14, 15, 1, 1),
+    ]);
+    const s = sim(def);
+    Object.assign(s.hero, { x: 2.7, y: 3, facing: 1, state: 'ground' });
+    expect(slabDrop(s), 'far from the slabs').toBe(null);
+    Object.assign(s.hero, { x: 4.6 });
+    expect(slabDrop(s), 'walking towards them').toBe(1.5);
+    Object.assign(s.hero, { facing: -1 });
+    expect(slabDrop(s), 'back to them').toBe(null);
+    Object.assign(s.hero, { x: 7.2 });
+    expect(slabDrop(s), 'on them').toBe(1.5);
+    expect(dropAhead(s), 'the camera’s drop').toBe(1.5);
+    Object.assign(s.hero, { y: 4.2, state: 'air' });
+    expect(slabDrop(s), 'hopping on them').toBe(1.5);
+    Object.assign(s.hero, { y: 3, state: 'hang' });
+    expect(slabDrop(s), 'hanging').toBe(null);
+    Object.assign(s.hero, { state: 'ground' });
+    Object.assign(s.hero, { x: 14.2, state: 'ground' });
+    expect(slabDrop(s), 'over a shallow hollow').toBe(null);
+    const open = sim(
+      room(24, [['S', 2, 3], ...fill('-', 6, 8, 2, 2), ...fill(' ', 6, 8, 0, 1)], { open: true }),
+    );
+    Object.assign(open.hero, { x: 7.2, y: 3, facing: 1, state: 'ground' });
+    expect(slabDrop(open), 'the void').toBe(-1);
+  });
+
+  /**
+   * The hero on every loose slab with live cables (or the void) under it and a ceiling
+   * panel over it, on every stage: settled, then the panel shakes (as JN-8's test).
+   * @param {number} aspect @param {number} lift
+   */
+  function slabSpots(aspect, lift) {
+    /** @type {{tag: string, panel: number, cables: number, feet: number, pads: number, visH: number}[]} */
+    const out = [];
+    for (const L of LEVELS) {
+      const s = sim(L);
+      const bounds = { w: s.w, h: s.h, sky: L.theme === 'rooftop' ? 4 : 0 };
+      for (let c = 1; c < s.w - 1; c++)
+        for (let r = 1; r < s.h - 1; r++) {
+          if (tileAt(s, c, r) !== TILE.LOOSE || tileAt(s, c, r + 1) !== TILE.EMPTY) continue;
+          for (const facing of [-1, 1]) {
+            Object.assign(s.hero, {
+              x: c + 0.5 - HERO.w / 2,
+              y: r + 1,
+              vx: 0,
+              vy: 0,
+              facing,
+              state: 'ground',
+            });
+            const under = slabDrop(s);
+            const panel = ceilingThreat(s);
+            if (under === null || panel === null) continue;
+            const focus = { x: c + 0.5, y: r + 1 - lift, facing, drop: dropAhead(s), pads: lift };
+            const { cam } = settle(aspect, focus, bounds);
+            const shaking = { ...focus, ceiling: { ...panel } };
+            let m = cam.update(1 / 60, aspect, shaking, bounds).viewProj;
+            for (let i = 0; i < 40; i++) m = cam.update(1 / 60, aspect, shaking, bounds).viewProj;
+            const visH = visible(cam);
+            out.push({
+              tag: `${L.id} slab ${c},${r} ${facing}`,
+              panel: ndcY(m, panel.x, panel.y),
+              cables: ndcY(m, c + 0.5, under),
+              feet: ndcY(m, c + 0.5, r + 1),
+              pads: (2 * lift) / visH,
+              visH,
+            });
+          }
+        }
+    }
+    return out;
+  }
+
+  it('frames the cables under a cracking slab while a ceiling panel shakes above (GP-11, Régie son, PC)', () => {
+    // Séminaire, Régie son (?stage=7&room=7): slabs x 151–154 (y 2) over cables (y 1),
+    // a panel at x 152, y 10. The panel was framed, the cables under the bottom edge.
+    const spots = slabSpots(PC, 0);
+    const regie = spots.filter((p) => p.tag.startsWith('seminaire slab 15'));
+    expect(regie.length).toBeGreaterThanOrEqual(6);
+    expect(spots.length).toBeGreaterThanOrEqual(16);
+    for (const p of spots) {
+      expect(p.panel, `${p.tag}: panel`).toBeLessThan(1);
+      expect(p.cables, `${p.tag}: cables`).toBeGreaterThan(-0.95);
+      expect(p.feet, `${p.tag}: feet`).toBeGreaterThan(-1);
+      // Pulled back no further than a rim does (DROP_ZOOM).
+      expect(p.visH, p.tag).toBeLessThanOrEqual(8.2 * 1.25 + 1e-6);
+    }
+  });
+
+  it('frames both on an upright phone too, the cables above the pads, without zooming (RA-8)', () => {
+    const base = followHeight(UPRIGHT, 12);
+    const spots = slabSpots(UPRIGHT, 1.1);
+    expect(spots.length).toBeGreaterThanOrEqual(16);
+    for (const p of spots) {
+      expect(p.panel, `${p.tag}: panel`).toBeLessThan(1);
+      expect(p.cables, `${p.tag}: cables`).toBeGreaterThan(-1 + p.pads);
+      expect(p.feet, `${p.tag}: feet`).toBeGreaterThan(-1);
+      expect(p.visH, p.tag).toBeLessThanOrEqual(base * 1.25 + 1e-6);
+    }
+  });
+});
+
+describe('an upright phone pulls back during a long jump (IN-39)', () => {
+  const UPRIGHT = 412 / 915;
+  const PC = 16 / 9;
+  /**
+   * A hero in the air at x 20 (feet y 5) facing right, the landing `ahead` tiles further;
+   * the camera settled on the floor first, then `frames` of flight with `land` or not.
+   * @param {number} aspect @param {number} ahead @param {boolean} told @param {number} frames
+   */
+  function flight(aspect, ahead, told, frames) {
+    const bounds = { w: 100, h: 20 };
+    const focus = { x: 20, y: 5, facing: 1, drop: null, ceiling: null, pads: 0, land: null };
+    const { cam } = settle(aspect, focus, bounds);
+    const base = visible(cam);
+    const land = { cost: 'safe', x: 20 + ahead, y: 5 };
+    const flying = { ...focus, land: told ? land : null };
+    let m = cam.update(1 / 60, aspect, flying, bounds).viewProj;
+    let most = base;
+    for (let i = 1; i < frames; i++) {
+      m = cam.update(1 / 60, aspect, flying, bounds).viewProj;
+      most = Math.max(most, visible(cam));
+    }
+    const x = ndcX(m, land.x, land.y);
+    // Back on the floor: the usual framing again.
+    for (let i = 0; i < 90; i++) cam.update(1 / 60, aspect, focus, bounds);
+    return { x, base, most, after: visible(cam) };
+  }
+
+  it('brings a landing just out of the frame into view, by 15 % at most, and comes back', () => {
+    const off = flight(UPRIGHT, 3.8, false, 15);
+    const on = flight(UPRIGHT, 3.8, true, 15);
+    expect(off.x).toBeGreaterThan(1);
+    expect(on.x).toBeLessThan(1);
+    expect(on.most).toBeGreaterThan(on.base * 1.02);
+    expect(on.most).toBeLessThanOrEqual(on.base * 1.15 + 1e-6);
+    expect(on.after).toBeCloseTo(on.base, 2);
+    // A landing far out pulls back 15 % and no more.
+    expect(flight(UPRIGHT, 12, true, 60).most).toBeLessThanOrEqual(on.base * 1.15 + 1e-6);
+    // A landing already in view, or a wide screen: nothing moves.
+    const near = flight(UPRIGHT, 1, true, 30);
+    expect(near.most).toBeCloseTo(near.base, 4);
+    const pc = flight(PC, 9, true, 30);
+    expect(pc.most).toBeCloseTo(pc.base, 4);
+  });
+});
+
 describe('an upright phone leads a runner further (GP-5)', () => {
   const UPRIGHT = 412 / 915;
   const visW = followHeight(UPRIGHT, 12) * UPRIGHT;
@@ -811,6 +969,8 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
     );
     writeFileSync(new URL('./camera-routes.json', import.meta.url), `{\n${lines.join(',\n')}\n}\n`);
   });
+  /** IN-39: a landing in view this many steps (0.25 s) before touchdown was seen in time. */
+  const LAND_SEEN = 15;
   /** Upright phones follow 1.1 tiles lower (main.js touchLift). */
   const DEVICES = /** @type {const} */ ([
     ['pc', 1280 / 720, 0],
@@ -829,8 +989,17 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
     const views = DEVICES.map(([, aspect, lift]) => {
       const cam = new Camera();
       cam.snap(s.hero.x, s.hero.y + 3);
-      /** @type {{x: number, y: number, facing: number, peek: number, drop: number | null, ceiling: {x: number, y: number} | null, pads: number}} */
-      const follow = { x: 0, y: 0, facing: 0, peek: 0, drop: null, ceiling: null, pads: lift };
+      /** @type {{x: number, y: number, facing: number, peek: number, drop: number | null, ceiling: {x: number, y: number} | null, pads: number, land: {cost: string, x: number, y: number} | null}} */
+      const follow = {
+        x: 0,
+        y: 0,
+        facing: 0,
+        peek: 0,
+        drop: null,
+        ceiling: null,
+        pads: lift,
+        land: null,
+      };
       return {
         aspect,
         lift,
@@ -839,6 +1008,14 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
         m: new Float32Array(16),
         /** @type {Array<[number, number]>} */
         out: [],
+        /** IN-39: the frames of the flight under way (one matrix each, reused). */
+        ring: Array.from({ length: 300 }, () => new Float32Array(16)),
+        flown: 0,
+        /** Per jump: the landing in view LAND_SEEN steps before touchdown (or from take-off). */
+        /** @type {boolean[]} */
+        seen: [],
+        /** Steps at rest with the view pulled back (IN-39: never). */
+        restPull: 0,
       };
     });
     let f = -1;
@@ -852,6 +1029,8 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
         const landed = open >= 0 && (h.state === 'ground' || h.state === 'hang') && f > open + 3;
         const drop = dropAhead(s);
         const ceiling = ceilingThreat(s);
+        // As main.js: the landing of the flight under way (IN-39), none on the floor.
+        const land = h.state === 'air' ? landingProbe(s) : null;
         for (const v of views) {
           // As main.js: the fight framing in a boss arena, else the follow camera's focus.
           const fight = fightFocus(s, v.lift, v.aspect);
@@ -863,10 +1042,29 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
             v.follow.peek = h.peek ?? 0;
             v.follow.drop = drop;
             v.follow.ceiling = ceiling;
+            v.follow.land = land;
           }
           const { viewProj } = v.cam.update(1 / 60, v.aspect, focus, bounds);
-          if (jumped) v.m.set(viewProj);
-          else if (landed) {
+          if (!fight && h.state === 'ground' && Math.abs(h.vx) < 0.05 && v.cam.pull > 1)
+            v.restPull++;
+          if (jumped) {
+            v.m.set(viewProj);
+            v.flown = 0;
+          }
+          if (open >= 0 || jumped) {
+            if (landed) {
+              const x = h.x + HERO.w / 2;
+              const n = Math.min(v.flown, v.ring.length);
+              let first = -1;
+              for (let i = 0; i < n && first < 0; i++) {
+                const nx = ndcX(v.ring[i], x, h.y + 0.2),
+                  ny = ndcY(v.ring[i], x, h.y + 0.2);
+                if (Math.abs(nx) <= 1.05 && Math.abs(ny) <= 1.05) first = i;
+              }
+              v.seen.push(first >= 0 && first <= Math.max(0, n - LAND_SEEN));
+            } else if (v.flown < v.ring.length) v.ring[v.flown++].set(viewProj);
+          }
+          if (landed) {
             const x = h.x + HERO.w / 2;
             v.out.push([ndcX(v.m, x, h.y + 0.2), ndcY(v.m, x, h.y + 0.2)]);
           }
@@ -874,7 +1072,13 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
         if (jumped) open = f;
         else if (landed) open = -1;
       }
-    return { won: s.won, pc: views[0].out, portrait: views[1].out };
+    return {
+      won: s.won,
+      pc: views[0].out,
+      portrait: views[1].out,
+      seen: views[1].seen,
+      restPull: views[1].restPull,
+    };
   }
   /**
    * A hero's jumps on a stage: along the kept route, or the solver's when that one no
@@ -894,7 +1098,7 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
     expect(again.won, `${key}: the solver's route wins`).toBe(true);
     return again;
   }
-  /** @type {Map<number, Record<'kevin'|'charline', {pc: Array<[number, number]>, portrait: Array<[number, number]>}>>} */
+  /** @type {Map<number, Record<'kevin'|'charline', {pc: Array<[number, number]>, portrait: Array<[number, number]>, seen: boolean[], restPull: number}>>} */
   const done = new Map();
   /** Both heroes' jumps for a stage, computed once for its three tests. @param {number} index */
   function stageJumps(index) {
@@ -938,6 +1142,19 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
             const { pc } = stageJumps(index)[hero];
             expect(pc.length, hero).toBeGreaterThan(30);
             expect(blind(pc, 1.15), `${hero} pc`).toBe(0);
+          }
+        },
+        time,
+      );
+      it(
+        'in portrait, the long-jump pull-back shows ≥ 90 % of the route’s landings, never at rest (IN-39)',
+        () => {
+          for (const hero of /** @type {const} */ (['kevin', 'charline'])) {
+            const { seen, restPull } = stageJumps(index)[hero];
+            expect(seen.length, hero).toBeGreaterThan(30);
+            const late = seen.filter((x) => !x).length;
+            expect(late / seen.length, `${hero}: ${late}/${seen.length}`).toBeLessThanOrEqual(0.1);
+            expect(restPull, hero).toBe(0);
           }
         },
         time,

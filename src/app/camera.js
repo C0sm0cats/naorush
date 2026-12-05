@@ -72,6 +72,13 @@ const FEET_THREAT = 0.93;
 /** ...and kept this far (tiles) in from the side edges of the view. */
 const CEILING_SIDE = 0.7;
 /**
+ * IN-39, upright phones only: during a jump or fall whose landing (landing.js
+ * landingProbe) is out of the frame, the view pulls back until it shows it LAND_IN of
+ * the way to the edge, by LAND_ZOOM at most; never at rest (RA-8), back at the landing.
+ */
+const LAND_IN = 0.95;
+const LAND_ZOOM = 1.15;
+/**
  * Holding up or down, standing still: the camera pulls back by PEEK_ZOOM (so even
  * pinned under the ceiling or on the ground floor, more of the room shows) and looks
  * PEEK_UP tiles up or PEEK_DOWN tiles down (down to the bottom of a shaft).
@@ -262,6 +269,51 @@ export function ceilingLook(top, y, visH) {
 }
 
 /**
+ * GP-11: a panel overhead and a drop under the feet at once (a loose slab over cables,
+ * sim.js slabDrop): both are framed, the panel CEILING_SPARE under the top edge, the
+ * drop DROP_SPARE over the bottom one. Visible height for that: `fitH`, or taller up to
+ * DROP_ZOOM times `baseH` (never past the level) on a wide screen; an upright phone,
+ * already tall, keeps its size (RA-8). `pads`: tiles at the bottom under the touch pads.
+ * @param {number} top @param {number} drop @param {number} fitH @param {number} baseH
+ * @param {number} levelH @param {number} aspect @param {number} [pads]
+ */
+export function threatHeight(top, drop, fitH, baseH, levelH, aspect, pads = 0) {
+  if (aspect < 1) return fitH;
+  const need = top + CEILING_SPARE - (drop - DROP_SPARE - pads);
+  return Math.max(fitH, Math.min(baseH * DROP_ZOOM, levelH + 1, need));
+}
+
+/**
+ * How far up or down the camera looks (tiles) to frame both a ceiling panel's middle
+ * `top` and the bottom of a drop `drop` (GP-11) in a view `visH` tall, centred as near
+ * the usual follow target (`y` + 2.2) as both allow; when both do not fit (an upright
+ * phone), each keeps the same share of its spare (CEILING_SPARE, DROP_SPARE).
+ * @param {number} top @param {number} drop @param {number} y @param {number} visH
+ * @param {number} [pads]
+ */
+export function threatLook(top, drop, y, visH, pads = 0) {
+  const low = top + CEILING_SPARE - visH / 2;
+  const high = drop - DROP_SPARE - pads + visH / 2;
+  const c =
+    low <= high
+      ? Math.max(low, Math.min(high, y + 2.2))
+      : high + ((low - high) * DROP_SPARE) / (CEILING_SPARE + DROP_SPARE);
+  return c - (y + 2.2);
+}
+
+/**
+ * IN-39: how much an upright phone's view pulls back (1 to LAND_ZOOM) so that a landing
+ * at (`lx`, `ly`) shows LAND_IN of the way to the edge of a view centred on (`cx`, `cy`),
+ * `visH` tall.
+ * @param {number} lx @param {number} ly @param {number} cx @param {number} cy
+ * @param {number} visH @param {number} aspect
+ */
+export function landingZoom(lx, ly, cx, cy, visH, aspect) {
+  const k = Math.max(Math.abs(lx - cx) / ((visH * aspect) / 2), Math.abs(ly - cy) / (visH / 2));
+  return Math.max(1, Math.min(LAND_ZOOM, k / LAND_IN));
+}
+
+/**
  * Follow camera: keeps the hero large (about a sixth of the screen height), leads
  * in the direction of travel, looks down on long falls and never shows outside
  * the building.
@@ -294,6 +346,8 @@ export class Camera {
     this.hud = 0;
     /** The drop kept in view (QA-8): its height and where the hero last saw it (x NaN: none). */
     this.held = { drop: NaN, x: NaN, y: NaN };
+    /** IN-39: the pull-back held for the flight under way (1: none). */
+    this.pull = 1;
   }
 
   /** @param {number} x @param {number} y */
@@ -306,6 +360,7 @@ export class Camera {
     this.vx = 0;
     this.fx = NaN;
     this.held.x = NaN;
+    this.pull = 1;
   }
 
   /**
@@ -338,13 +393,15 @@ export class Camera {
   /**
    * @param {number} dt
    * @param {number} aspect
-   * @param {{x: number, y: number, facing: number, visH?: number, low?: number, peek?: number, drop?: number | null, ceiling?: {x: number, y: number} | null, pads?: number}} focus
+   * @param {{x: number, y: number, facing: number, visH?: number, low?: number, peek?: number, drop?: number | null, ceiling?: {x: number, y: number} | null, pads?: number, land?: {cost: string, x: number, y: number} | null}} focus
    *   Hero centre and facing (visH: visible height override; low: 0–1, a low camera looking
    *   up, for a director's entrance; peek: 1 / -1 to look up / down, see sim.js lookAround;
    *   drop: height of the bottom of a drop ahead to show before the jump, see world.js
    *   dropAhead; ceiling: middle of a ceiling panel about to fall near the hero, see
    *   world.js ceilingThreat; pads: tiles at the bottom of the view under the touch pads,
-   *   main.js touchLift, so the bottom of a drop shows above them).
+   *   main.js touchLift, so the bottom of a drop shows above them; land: where the jump
+   *   or fall under way ends, landing.js landingProbe, null on the floor or with reduced
+   *   motion: an upright phone pulls back to show it, IN-39).
    * @param {{w: number, h: number, sky?: number}} bounds Level size in tiles; `sky`: tiles of
    *   open sky above the level the camera may rise into (open-air stages, no ceiling), so a
    *   hero standing on the highest ledge still jumps in full view below the HUD.
@@ -357,9 +414,23 @@ export class Camera {
     const baseH = viewHeight(aspect, levelH, focus);
     // A drop ahead to show before the jump (GP-6), unless peeking; kept at its rim (QA-8).
     const drop = this.keepDrop(follow, peek !== 0, focus);
-    const fitH = peek
+    // A panel about to fall (JN-8); with a drop under the feet too, both (GP-11).
+    const panel = follow && !peek ? (focus.ceiling ?? null) : null;
+    const pads = focus.pads ?? 0;
+    const both = panel !== null && drop !== null;
+    let fitH = peek
       ? Math.max(baseH, Math.min(baseH * PEEK_ZOOM, levelH + 1))
       : dropHeight(drop, focus.y, baseH, levelH);
+    if (both) fitH = threatHeight(panel.y, drop, fitH, baseH, levelH, aspect, pads);
+    // IN-39: an upright phone pulls back while a jump's landing is out of the frame; the
+    // pull is held to the end of the flight, never more, and let go on the floor.
+    const land = follow && aspect < 1 && !peek && !panel ? (focus.land ?? null) : null;
+    if (land && land.cost !== 'none') {
+      const z = landingZoom(land.x, land.y, this.x, this.y, baseH, aspect);
+      if (z > this.pull) this.pull = z;
+    } else this.pull = 1;
+    // Never past LAND_ZOOM times the usual framing, a rim's pull-back included.
+    fitH = Math.max(fitH, Math.min(baseH * this.pull, levelH + 1));
     // Landscape follow only: the view grows by the HUD band (and a little spare) on top,
     // the bottom edge staying where it was.
     const band = follow && aspect >= 1 ? Math.min(HUD_MAX, Math.max(0, this.hud || 0)) : 0;
@@ -375,12 +446,15 @@ export class Camera {
       else this.vx += (dx / dt - this.vx) * (1 - Math.exp(-dt / 0.1));
       this.fx = follow ? focus.x : NaN;
     }
-    // Peeking wins; then a panel about to fall (JN-8); otherwise the deeper of a fall's
-    // look and a drop ahead's (GP-6).
-    const panel = follow && !peek ? (focus.ceiling ?? null) : null;
+    // Peeking wins; then a panel about to fall (JN-8), with the drop under the feet when
+    // there is one (GP-11); otherwise the deeper of a fall's look and a drop ahead's (GP-6).
     const threat = panel !== null;
-    const up = panel ? ceilingLook(panel.y, focus.y, fitH) : 0;
-    const ahead = dropLook(drop, focus.y, fitH, focus.pads ?? 0);
+    const up = panel
+      ? both
+        ? threatLook(panel.y, drop, focus.y, fitH, pads)
+        : ceilingLook(panel.y, focus.y, fitH)
+      : 0;
+    const ahead = dropLook(drop, focus.y, fitH, pads);
     const look =
       (threat ? up : Math.min(fallLook(this.vy), ahead)) +
       (peek > 0 ? PEEK_UP : peek < 0 ? -PEEK_DOWN : 0) +

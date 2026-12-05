@@ -33,7 +33,7 @@ import {
   HERO_STATS,
   TILE,
   blocked,
-  dropAhead,
+  dropAhead as dropPast,
   emit,
   hurt,
   inCables,
@@ -44,7 +44,68 @@ import {
   touches,
 } from './world.js';
 
-export { DT, HERO, HERO_STATS, TILE, dropAhead, tileAt };
+export { DT, HERO, HERO_STATS, TILE, tileAt };
+
+/**
+ * GP-11: loose slabs this far (tiles) ahead of the middle of the hero, or under the
+ * feet, are looked through for what waits under them.
+ */
+const SLAB_NEAR = 1.5;
+/** As world.js DROP_DEEP and DROP_VOID (dropAhead). */
+const SLAB_DEEP = 4;
+const SLAB_VOID = 5;
+
+/**
+ * What lies under the loose slabs the hero stands on, hops over or walks towards (GP-11): live
+ * cables (their middle), the void (SLAB_VOID tiles down), a floor more than SLAB_DEEP
+ * down, or null. A slab gives way under the feet: what it covers is the drop.
+ * @param {Sim} s
+ * @returns {number | null}
+ */
+export function slabDrop(s) {
+  const hero = s.hero;
+  if (hero.state !== 'ground' && hero.state !== 'air') return null;
+  const top = Math.floor(hero.y - 0.01);
+  const mid = hero.x + HERO.w / 2;
+  const a = Math.floor(Math.min(hero.x, mid + hero.facing * SLAB_NEAR));
+  const b = Math.floor(Math.max(hero.x + HERO.w, mid + hero.facing * SLAB_NEAR));
+  let best = null;
+  for (let c = Math.max(0, a); c <= Math.min(s.w - 1, b); c++) {
+    // The first thing under the feet (in the air too: a hop on a slab that gives way).
+    let r0 = top;
+    while (r0 >= 0 && r0 > top - SLAB_DEEP && tileAt(s, c, r0) === TILE.EMPTY) r0--;
+    if (tileAt(s, c, r0) !== TILE.LOOSE) continue;
+    let r = r0 - 1;
+    while (r >= 0 && (tileAt(s, c, r) === TILE.LOOSE || !solid(s, c, r))) {
+      if (tileAt(s, c, r) === TILE.HAZARD) break;
+      r--;
+    }
+    const bottom =
+      r < 0
+        ? s.open
+          ? Math.max(-1, hero.y - SLAB_VOID)
+          : null
+        : tileAt(s, c, r) === TILE.HAZARD
+          ? r + 0.5
+          : hero.y - (r + 1) > SLAB_DEEP
+            ? r + 1
+            : null;
+    if (bottom !== null && (best === null || bottom < best)) best = bottom;
+  }
+  return best;
+}
+
+/**
+ * Where the camera should look before a jump (world.js dropAhead, GP-6), or under the
+ * loose slabs at hand (GP-11), the lower of the two; null when nothing needs showing.
+ * @param {Sim} s
+ * @returns {number | null}
+ */
+export function dropAhead(s) {
+  const drop = dropPast(s);
+  const slab = slabDrop(s);
+  return drop === null ? slab : slab === null ? drop : Math.min(drop, slab);
+}
 
 /**
  * Deterministic platforming simulation, Prince of Persia / Rick Dangerous style:
@@ -256,6 +317,12 @@ export function createSim(def, heroId) {
     /** « Sans filet »: one heart, no coffee, faster traps (see {@link setHardcore}). */
     hardcore: false,
     jumpHeld: false,
+    /**
+     * Keys held on the last step (RV-19, RV-21, QA-12): the landing probe follows the
+     * flight with them, as step() does, never guessing them from the hero's speed.
+     */
+    dirHeld: 0,
+    downHeld: false,
     /** @type {SimEvent[]} */
     events: [],
   };
@@ -435,6 +502,8 @@ export function step(s, input) {
   hero.invuln = Math.max(0, hero.invuln - DT);
   const pressed = input.jump && !s.jumpHeld;
   s.jumpHeld = input.jump;
+  s.dirHeld = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  s.downHeld = Boolean(input.down);
   if (pressed) hero.buffer = BUFFER;
   else hero.buffer = Math.max(0, hero.buffer - DT);
   lookAround(hero, input);

@@ -2302,6 +2302,11 @@ export const trail = {
   lastX: 0,
   lastY: 0,
   hasLast: false,
+  /**
+   * RV-20: the hero rode a lift on the step before (step() lets go of the lift in the
+   * very step of a jump off it, so `sim.onLift` is already empty at the jump event).
+   */
+  rode: false,
   /** @type {Sim | null} */
   sim: null,
 };
@@ -2313,6 +2318,7 @@ function clearTrail() {
   trail.since = -1;
   trail.pending = false;
   trail.hasLast = false;
+  trail.rode = false;
 }
 
 /** @param {number} x @param {number} y @param {number} facing */
@@ -2340,6 +2346,8 @@ export function trackTrail(sim) {
   }
   const h = sim.hero;
   const x = h.x + HERO.w / 2;
+  const rode = trail.rode;
+  trail.rode = Boolean(sim.onLift);
   for (let e = 0; e < sim.events.length; e++) {
     const ev = sim.events[e];
     if (ev.type === 'death') {
@@ -2362,7 +2370,7 @@ export function trackTrail(sim) {
       trail.pending = false;
       trail.count = 0;
       trail.hasLast = false;
-    } else if (ev.type === 'jump' && h.state !== 'dead' && !trail.pending && !sim.onLift)
+    } else if (ev.type === 'jump' && h.state !== 'dead' && !trail.pending && !rode)
       print(x, ev.y, h.facing);
   }
   if (h.state !== 'ground' || trail.pending) return;
