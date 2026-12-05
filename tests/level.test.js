@@ -5,7 +5,6 @@ import { CAMPAIGN, LEVELS, ROOM_W } from '../src/data/levels/index.js';
 import { LCP7 } from '../src/data/levels/lcp7.js';
 import { HERO, HERO_STATS, TILE, createSim, setHardcore, step, tileAt } from '../src/game/sim.js';
 import { solve } from '../src/game/solver.js';
-import { bot, slicePlan } from './kit/bot.js';
 import { peakRooms } from './kit/index.js';
 import { SCREENS, followFocus } from './kit/witness.js';
 
@@ -367,41 +366,6 @@ describe('the story’s difficulty curve', () => {
   });
 });
 
-/**
- * The imperfect bot's deaths per run on a story stage, both heroes, room by room as
- * `node scripts/kit.js deaths --slice` plays it (same plan, options and seeds), the
- * duel left out (DF-12: the bot's fight budget is a known limit).
- * @param {import('../src/data/levels/index.js').Level} level @param {number} seeds
- */
-function botDeathsPerRun(level, seeds) {
-  let deaths = 0;
-  for (const hero of HEROES) {
-    const start = createSim(level, hero);
-    const plan = solve(start, { maxNodes: level.boss ? 500000 : 200000 });
-    expect(plan.won, `${level.id}, ${hero}`).toBe(true);
-    const arena = level.boss ? Math.floor(level.boss.arena[0] / ROOM_W) : Infinity;
-    const slices = slicePlan(start, plan.inputs).filter((sl) => sl.room < arena);
-    for (let k = 0; k < seeds; k++)
-      for (const sl of slices) {
-        const s = structuredClone(sl.start);
-        const before = s.deaths;
-        const r = bot(s, {
-          reaction: 0.12,
-          jitter: 2,
-          maxNodes: 60000,
-          searchBudget: 150000,
-          maxRetries: 8,
-          seed: 1 + k * 1000 + sl.room,
-          maxTime: 120,
-          plan: sl.inputs,
-          goal: sl.goal,
-        });
-        deaths += r.deaths - before;
-      }
-  }
-  return deaths / (seeds * HEROES.length);
-}
-
 describe('death maps', () => {
   it('calls a peak only above twice the mean and one death per run', () => {
     // LCP7 for Charline at the 12th round: 4 deaths in 3 runs, no room at one a run.
@@ -414,22 +378,7 @@ describe('death maps', () => {
     // …nor one death a run in a stage where every room kills as much.
     expect(peakRooms([3, 3, 3, 4, 3], 3)).toEqual([]);
   });
-
-  // DF-12, slow (the roof alone takes half an hour): NAO_CURVE=1 npx vitest run tests/level.test.js -t curve
-  it.runIf(Boolean(process.env.NAO_CURVE))(
-    'keeps the story’s curve progressive: the bot’s deaths per run never fall by more than 30 % from one stage to the next',
-    () => {
-      const story = LEVELS.slice(0, CAMPAIGN);
-      // Under a death per run, the difference is noise (DF-13): count it as one.
-      const curve = story.map((level) => Math.max(1, botDeathsPerRun(level, 3)));
-      for (let i = 1; i < curve.length; i++)
-        expect(
-          curve[i],
-          `${story[i - 1].id} → ${story[i].id}: ${curve.join(' · ')}`,
-        ).toBeGreaterThanOrEqual(curve[i - 1] * 0.7);
-    },
-    4 * 3600_000,
-  );
+  // The story's curve for a clumsy player (DF-16): tests/deathmap.test.js.
 });
 
 describe('every stage', () => {
@@ -479,43 +428,51 @@ describe('the rooftop’s void and cables (DF-14)', () => {
   const isVoid = (/** @type {import('../src/game/sim.js').Sim} */ s, /** @type {number} */ c) =>
     [0, 1, 2].every((r) => tileAt(s, c, r) !== TILE.SOLID);
 
-  it('Sortie de secours: a jump that bumps the clim behind the cables drops onto a floor, never back into them', () => {
-    // Kévin died there 4 times a run (tour 14): a short or low jump over the cable strip
-    // hit the clim's face and slid down into the cables. A floor tile now parts them
-    // (dying jumps from x 23 to the rim: Kévin 199 → 166 of 704, Charline 222 → 160;
-    // those that bump the clim: 66 and 94 died, now none).
-    const probe = createSim(ROOF, 'kevin');
-    const x0 = roomX('Sortie de secours');
-    const cable = Array.from({ length: ROOM_W }, (_, i) => x0 + i).find(
-      (c) => tileAt(probe, c, 2) === TILE.HAZARD,
-    );
-    if (cable === undefined) throw new Error('no cable strip at the Sortie de secours');
-    for (const hero of HEROES) {
-      let bumps = 0;
-      for (let x = cable - 5; x <= cable - HERO.w - 0.03; x += 0.05)
-        for (const press of [2, 4, 6, 8, 10, 12, 16, 30]) {
-          const s = createSim(ROOF, hero);
-          Object.assign(s.hero, {
-            x,
-            y: 3,
-            vx: HERO_STATS[hero].run,
-            state: 'ground',
-            facing: 1,
-            invuln: 0,
-          });
-          let bumped = false;
-          for (let i = 0; i < 90; i++) {
-            step(s, { ...IDLE, right: true, jump: i < press });
-            if (s.hero.state === 'air' && s.hero.vx === 0) bumped = true;
-            if (s.deaths || (i > press && s.hero.state === 'ground')) break;
+  it.each([
+    // The Panneaux solaires clim is a tile lower: fewer jumps bump it.
+    ['Sortie de secours', 20],
+    ['Panneaux solaires', 8],
+  ])(
+    '%s: a jump that bumps the clim behind the cables drops onto a floor, never back into them',
+    (name, least) => {
+      // Kévin died there 4 times a run (tour 14): a short or low jump over the cable strip
+      // hit the clim's face and slid down into the cables. A floor tile now parts them
+      // (dying jumps from x 23 to the rim: Kévin 199 → 166 of 704, Charline 222 → 160;
+      // those that bump the clim: 66 and 94 died, now none). Same at the Panneaux solaires
+      // (tour 15: Charline died at x 161.8 in 2 of 3 runs).
+      const probe = createSim(ROOF, 'kevin');
+      const x0 = roomX(String(name));
+      const cable = Array.from({ length: ROOM_W }, (_, i) => x0 + i).find(
+        (c) => tileAt(probe, c, 2) === TILE.HAZARD,
+      );
+      if (cable === undefined) throw new Error(`no cable strip at the ${name}`);
+      for (const hero of HEROES) {
+        let bumps = 0;
+        for (let x = cable - 5; x <= cable - HERO.w - 0.03; x += 0.05)
+          for (const press of [2, 4, 6, 8, 10, 12, 16, 30]) {
+            const s = createSim(ROOF, hero);
+            Object.assign(s.hero, {
+              x,
+              y: 3,
+              vx: HERO_STATS[hero].run,
+              state: 'ground',
+              facing: 1,
+              invuln: 0,
+            });
+            let bumped = false;
+            for (let i = 0; i < 90; i++) {
+              step(s, { ...IDLE, right: true, jump: i < press });
+              if (s.hero.state === 'air' && s.hero.vx === 0) bumped = true;
+              if (s.deaths || (i > press && s.hero.state === 'ground')) break;
+            }
+            if (!bumped) continue;
+            bumps++;
+            expect(s.deaths, `${hero}, jump from x ${x.toFixed(2)}, ${press} frames`).toBe(0);
           }
-          if (!bumped) continue;
-          bumps++;
-          expect(s.deaths, `${hero}, jump from x ${x.toFixed(2)}, ${press} frames`).toBe(0);
-        }
-      expect(bumps, hero).toBeGreaterThan(20);
-    }
-  });
+        expect(bumps, hero).toBeGreaterThan(Number(least));
+      }
+    },
+  );
 
   it.each([
     // Under the lift that docks at a rim, a floor one tile down instead of the void or
@@ -556,6 +513,76 @@ describe('the rooftop’s void and cables (DF-14)', () => {
       }
   });
 
+  it.each([
+    // The roof's three peak rooms (tour 15, kit.js deaths --slice, 3 runs): a slip there
+    // now costs a step, not a life. Toiture technique: the hidden trap at the rim gives
+    // onto a well, and the first clim stands right behind it (Kévin 2.67 deaths a run
+    // there); Allée des parasols: a well below the middle lift too, shifted a tile to the
+    // side the heroes fall from (both heroes 1.33: falls at x 80.9 to 85.2), never under
+    // the lift's right edge: from there Kévin's plan leapt to the next lift and the bot
+    // fell 5.67 times a run; and one below the last lift, which docks at the badge's
+    // ledge (Kévin's falls at x 84.3 to 88.4: 3.67 a run without it, none with it);
+    // Panneaux solaires: both islands give onto a step (Charline 1.0, then 1.67 with
+    // the first one alone: falls at x 174.8 to 175.1).
+    ['Toiture technique: the hidden trap', 43.2, 3],
+    ['Allée des parasols: below the middle lift', 82.2, 4.5],
+    ['Allée des parasols: short of the middle lift', 81.1, 4.5],
+    ['Allée des parasols: below the last lift', 87.4, 4.5],
+    ['Panneaux solaires: the first island', 170.4, 3],
+    ['Panneaux solaires: the second island', 174.4, 3],
+  ])('%s lands a hero on a step, alive (DF-14)', (_, x, y) => {
+    for (const hero of HEROES) {
+      const s = createSim(ROOF, hero);
+      s.doorOpen = true;
+      Object.assign(s.hero, { x, y, vx: 0, vy: 0, state: y === 3 ? 'ground' : 'air' });
+      // Long enough for a tile to give way and for the middle lift to pass by.
+      for (let i = 0; i < 300; i++) step(s, IDLE);
+      expect(s.deaths, hero).toBe(0);
+      if (!s.onLift) expect(s.hero.y, hero).toBe(2);
+    }
+  });
+
+  it('Héliport: a leap off the bridge mostly lands on the roof, a single cable tile after it', () => {
+    // Charline died 1.67 times a run at the reception (x 194.5–195.4) once the roof's plan
+    // changed (tour 15): two cable tiles caught the usual leap. Now the roof first, then
+    // one tile of cables: leaps from x 190–193.4 that die, Kévin 273 → 95 of 634,
+    // Charline 252 → 108 of 655.
+    const x0 = roomX('Héliport');
+    const probe = createSim(ROOF, 'kevin');
+    const cables = Array.from({ length: ROOM_W }, (_, i) => x0 + i).filter(
+      (c) => tileAt(probe, c, 2) === TILE.HAZARD,
+    );
+    expect(cables.length).toBe(1);
+    for (const hero of HEROES) {
+      let leaps = 0;
+      let deaths = 0;
+      for (let x = 190; x <= 193.4; x += 0.1)
+        for (const press of [0, 2, 4, 8, 12, 20])
+          for (const hold of [10, 20, 40, 90]) {
+            const s = createSim(ROOF, hero);
+            s.doorOpen = true;
+            Object.assign(s.hero, {
+              x,
+              y: 8,
+              vx: HERO_STATS[hero].run,
+              state: 'ground',
+              facing: 1,
+              invuln: 0,
+            });
+            let left = false;
+            for (let i = 0; i < 150; i++) {
+              step(s, { ...IDLE, right: i < hold, jump: i < press && s.hero.x > 192.6 });
+              if (s.hero.state === 'air') left = true;
+              if (s.deaths || (left && s.hero.state === 'ground')) break;
+            }
+            if (!left) continue;
+            leaps++;
+            if (s.deaths) deaths++;
+          }
+      expect(deaths / leaps, `${hero}: ${deaths} of ${leaps}`).toBeLessThan(0.2);
+    }
+  });
+
   it('Toit végétalisé: no sprinkler sprays the rim of a gap', () => {
     // A spray on the landing edge knocked Charline back into the gap she had just
     // cleared (tour 14). The heads hang over solid roof, two tiles off any gap (water hits
@@ -569,6 +596,69 @@ describe('the rooftop’s void and cables (DF-14)', () => {
       expect(isVoid(s, c), `sprinkler x ${t.x}`).toBe(false);
       for (const d of [-1, 1]) expect(isVoid(s, c + d), `sprinkler x ${t.x}`).toBe(false);
     }
+  });
+});
+
+describe('a notch harder before the roof (DF-16)', () => {
+  // The story's curve fell after the parking (LCP7 0.05 deaths a run, COPIL Kévin 0.1,
+  // 20 runs, tour 15): one known danger combined in each, warned and shown safe before.
+  const IDLE = { left: false, right: false, up: false, down: false, jump: false, fire: false };
+  const stage = (/** @type {string} */ id) =>
+    /** @type {import('../src/data/levels/index.js').Level} */ (LEVELS.find((l) => l.id === id));
+
+  it('LCP7, Couloir technique: under the sprinklers the first pair of tiles drops a step, the second gives onto cables', () => {
+    // Learn, then test, in one corridor: fragile tiles over cables are first met in the
+    // Open space (room 3), the sprinklers on the parking. With both pairs over cables the
+    // bot died 0.9 times a run there, 4 of 9 below the bottom of the frame: one pair only.
+    const x0 = LCP7.rooms.indexOf('Couloir technique') * ROOM_W;
+    const probe = createSim(LCP7, 'kevin');
+    const tiles = probe.things.filter((t) => t.kind === 'loose' && t.x >= x0 && t.x < x0 + ROOM_W);
+    expect(tiles.length).toBe(4);
+    for (const hero of HEROES)
+      tiles.forEach((t, i) => {
+        const s = createSim(LCP7, hero);
+        Object.assign(s.hero, { x: Math.floor(t.x) + 0.2, y: 3, vx: 0, state: 'ground' });
+        for (let k = 0; k < 120 && !s.deaths; k++) step(s, IDLE);
+        const why = `${hero}, tile x ${t.x}`;
+        expect(s.deaths, why).toBe(i < 2 ? 0 : 1);
+        if (i < 2) expect(s.hero.y, why).toBe(2);
+      });
+    const badge = probe.things.find(
+      (t) => t.kind === 'checkpoint' && t.x > x0 - ROOM_W / 2 && t.x < x0,
+    );
+    expect(badge, 'a badge just before the corridor').toBeDefined();
+  });
+
+  it('COPIL, Reprographie: Kévin clears the three-tile cable pit running, never from a standstill', () => {
+    const copil = stage('copil');
+    const x0 = copil.rooms.indexOf('Reprographie') * ROOM_W;
+    const probe = createSim(copil, 'kevin');
+    const pit = Array.from({ length: ROOM_W }, (_, i) => x0 + i).filter(
+      (c) => tileAt(probe, c, 1) === TILE.HAZARD,
+    );
+    expect(pit.length).toBe(3);
+    const rim = pit[0] - HERO.w - 0.05;
+    /** @param {'kevin'|'charline'} hero @param {number} from @param {boolean} twice */
+    const leap = (hero, from, twice) => {
+      const s = createSim(copil, hero);
+      // The chair at the rim rolls away in play: out of the way here.
+      s.things = s.things.filter((t) => t.kind !== 'chair');
+      Object.assign(s.hero, { x: from, y: 3, vx: 0, state: 'ground', facing: 1 });
+      let i = 0;
+      while (s.hero.x < rim && i++ < 120) step(s, { ...IDLE, right: true });
+      for (let j = 0; j < 120 && !s.deaths; j++) {
+        step(s, { ...IDLE, right: true, jump: j < 14 || (twice && j > 20 && j < 34) });
+        if (j > 2 && s.hero.state === 'ground') break;
+      }
+      return s;
+    };
+    const running = leap('kevin', rim - 4, false);
+    expect(running.deaths).toBe(0);
+    expect(running.hero.x).toBeGreaterThan(pit[2] + 1 - HERO.w);
+    expect(leap('kevin', rim, false).deaths).toBe(1);
+    const charline = leap('charline', rim, true);
+    expect(charline.deaths).toBe(0);
+    expect(charline.hero.x).toBeGreaterThan(pit[2] + 1 - HERO.w);
   });
 });
 

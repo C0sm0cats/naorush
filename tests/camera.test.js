@@ -1122,7 +1122,7 @@ describe('jumps of the solver’s route (A2, GP-5)', () => {
    */
   const OPEN = {
     parking: { charline: '19/44, 43 %' },
-    lcp7: { kevin: '7/69, 10.1 %', charline: '23/44, 52 %' },
+    lcp7: { charline: '23/44, 52 %' },
     ts: { kevin: '23/227, 10.1 %', charline: '26/182, 14 %' },
     copil: { kevin: '12/62, 19 %', charline: '24/47, 51 %' },
     rooftop: { pc: 'Kévin 1/150, Charline 2/148', kevin: '25/150, 17 %', charline: '41/148, 28 %' },

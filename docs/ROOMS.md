@@ -36,10 +36,10 @@ Le tutoriel : chaque danger de base apparaît seul, avec sa bulle d’aide.
 
 Le bureau : les pièges d’Open space (fauteuils, tiroirs, trappes, imprimantes) et l’affiche de Céline Dion.
 
-- **Courbe** : 1 · 3 · 1 · 3 · 2 · 4 · 4 · 6 · 4 · 3 · 0 · 2, moyenne 2,75. Deux vagues (salles 1–3, puis 5–9) séparées par la salle de réunion, repos à la Cafétéria avant l’Espace Business.
+- **Courbe** : 1 · 3 · 1 · 3 · 2 · 4 · 4 · 7 · 4 · 3 · 0 · 2, moyenne 2,83. Deux vagues (salles 1–3, puis 5–9) séparées par la salle de réunion, sommet au Couloir technique (DF-16), repos à la Cafétéria avant l’Espace Business.
 - **Moment mémorable** : le Coin imprimantes, où les places pour le concert de Céline Dion attendent sur une étagère entre deux imprimantes (trophée « Pour Céline »).
 - **Gag propre** : l’affiche du concert de Céline Dion et la réplique « Si c’est pour Céline Dion, on va faire le maximum ! » ; le tableau « Congés » du Directeur de Projets dans la première salle.
-- **Temps le plus rapide** : Kévin 60,1 s · Charline 43,5 s.
+- **Temps le plus rapide** : Kévin 53 s · Charline 41,8 s.
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -50,7 +50,7 @@ Le bureau : les pièges d’Open space (fauteuils, tiroirs, trappes, imprimantes
 | 4 | Salle de réunion | Passer sur la table de réunion vitrée | — | Deux dalles de plafond qui tombent | Le badge est posé sur la table | Badge x 88 | — |
 | 5 | Coin imprimantes | Trois imprimantes en rafale, le lecteur de badge | — | Feuilles en vol, fauteuil | Les places du concert de Céline Dion, au milieu des imprimantes | Après le lecteur | — |
 | 6 | Plateau des stagiaires | Deux stagiaires et deux trappes | — | Stagiaires qui foncent, trappes (chute d’une case) | Les trappes posent le héros devant un stagiaire | — | — |
-| 7 | Couloir technique | Trois douches au-dessus d’un sol qui cède | — | On ne peut pas attendre sous les sprinklers (dalles), dalle de plafond | Le plafond tombe au bout | — | — |
+| 7 | Couloir technique | Trois douches au-dessus d’un sol qui cède | — | On ne peut pas attendre sous les sprinklers : la première paire de dalles tombe d’une marche, la seconde sur les câbles, sous l’étagère basse qui écrase les sauts (dalles mortelles vues à l’Open space, sprinklers au parking : DF-16), dalle de plafond | Le plafond tombe au bout | Badge x 139, au seuil du couloir | — |
 | 8 | Cabines téléphoniques | Deux collègues en call autour de dalles au-dessus des câbles | — | CR, dalles mortelles | — | — | — |
 | 9 | Archives | Deux étages : les étagères ou la niche | — | Stagiaire et classeurs en haut | Les classeurs tombent du plafond | Badge x 198 | Kévin : niche derrière les cartons (x 188) |
 | 10 | Cafétéria | La pause : tickets, café, ramette | — | Rien | — | Toute la salle | — |
@@ -87,7 +87,7 @@ Le siège régional : visios, vidéoprojecteurs et la vanne qui coupe les sprink
 - **Courbe** : 1 · 5 · 3 · 7 · 1 · 1 · 2 · 0 · 6 · 7 · 2, moyenne 3,18. Deux sommets (Grande salle, puis Reprographie–Archives) séparés par une longue respiration (Amphi, Régie, Espace café VIP).
 - **Moment mémorable** : la Grande salle du COPIL, une table de 14 cases balayée par deux vidéoprojecteurs.
 - **Gag propre** : la feuille de route en post-it et le coin café (objets-gags de l’ambiance `corporate`) ; le CR validé attend pile sous un sprinkler.
-- **Temps le plus rapide** : Kévin 56 s · Charline 44,2 s.
+- **Temps le plus rapide** : Kévin 50,7 s · Charline 43,4 s.
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -99,7 +99,7 @@ Le siège régional : visios, vidéoprojecteurs et la vanne qui coupe les sprink
 | 5 | Régie | La vanne qui coupe tous les sprinklers | La vanne (bulle) | Sprinkler au-dessus de la vanne | Toute l’étape s’arrête d’arroser | Badge x 117 | Kévin : niche sous la régie (x 111), avec un café |
 | 6 | Ascenseur de direction | Deux nacelles et une visio entre elles | — | Nacelles au-dessus des câbles, une case de vide à chaque passage (la première monte d’un puits sans câbles, avec une case de sol à sa droite ; la seconde descend dans un puits d’une marche), invitations sur la plate-forme | — | — | — |
 | 7 | Espace café VIP | La pause café | — | Rien | — | Toute la salle, badge x 141, café | — |
-| 8 | Reprographie | La salle des copies | — | Trois sprinklers, fauteuil, imprimante, fosse de câbles | Les ramettes font un mur | — | — |
+| 8 | Reprographie | La salle des copies | — | Trois sprinklers, fauteuil, imprimante, fosse de câbles de trois cases (Kévin la passe en courant, jamais à l’arrêt ; Charline au double saut : DF-16) | Les ramettes font un mur | — | — |
 | 9 | Archives de direction | Le sol ment, le plafond aussi | — | Classeurs qui tombent, deux rangées de trappes au-dessus des câbles | — | — | — |
 | 10 | Escalier du toit | Le CR validé sous un sprinkler et un vidéoprojecteur | — | Sprinkler et slides sur l’objet clé | La nacelle remonte vers le CR | — | — |
 
@@ -112,22 +112,23 @@ La finale de l’histoire, à ciel ouvert : trous dans la toiture, nacelles au-d
 - **Courbe** : 1 · 2 · 3 · 3 · 3 · 7 · 4 · 4 · 4 · 2 · 2 · combat, moyenne 3,18 (2,00 avant la refonte de décembre 2026). Montée par paliers jusqu’au Toit végétalisé, trois salles soutenues, l’Héliport, puis le repos de la Terrasse VIP avant le duel.
 - **Moment mémorable** : la traversée du grand vide en nacelles à contretemps (Terrasse haute → Allée des parasols), puis l’Héliport.
 - **Gag propre** : le food truck garé au bord du toit (objet-gag de l’ambiance `dusk`), la flaque de champagne de la Terrasse VIP, et « buffet pour tout le monde ! ».
-- **Temps le plus rapide** : Kévin 123,4 s · Charline 113 s (trajet + combat parfait + sortie).
-- **Combinaisons propres au toit** : tranchée de câbles entre deux clims (2), trappe cachée au bord d’un trou (2), îlot qui cède sous l’arrosage (6), câbles puis passerelle fragile sous un fauteuil (7), deux îlots fragiles sous les invitations (8), passerelle fragile puis réception au-delà des câbles (9), flaque de champagne devant un invité au téléphone (10).
+- **Temps le plus rapide** : Kévin 122,8 s · Charline 112,4 s (trajet + combat parfait + sortie).
+- **Combinaisons propres au toit** : tranchée de câbles entre deux clims (2), trappe cachée au pied d’une clim (2), îlot qui cède sous l’arrosage (6), câbles puis passerelle fragile sous un fauteuil (7), deux îlots fragiles sous les invitations (8), passerelle fragile puis réception devant une case de câbles (9), flaque de champagne devant un invité au téléphone (10).
 - **Arrivées sûres** : au moins une seconde de course libre après chaque badge (`tests/level.test.js::leaves a second of free running after every badge`) ; aucun câble là où une nacelle arrive en haut (`::never lands a hero stepping off a lift top onto a danger`, toutes les étapes) ; câbles, clim, puits sous la première nacelle et sprinklers du jardin : `::the rooftop’s void and cables (DF-14)`.
+- **Une glissade coûte une marche** (DF-14, tour 15) : dans les trois salles du pic, la trappe cachée de la Toiture technique, le dessous des deux dernières nacelles de l’Allée des parasols et les deux îlots des Panneaux solaires tombent sur une marche (`::… lands a hero on a step, alive (DF-14)`) ; aux Panneaux solaires, une case de toit sépare les câbles de la clim, comme à la Sortie de secours.
 
 | # | Salle | Idée | Apprend | Teste | Surprise | Repos | Secret |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 | Cage d’escalier | Descendre la cage d’escalier jusqu’au toit | Le palier du bas cède, chute d’une case : sur le toit, les dalles sont fragiles | Rien | — | Toute la salle | — |
 | 1 | Sortie de secours | Le premier trou dans la toiture | Le vide renvoie au badge (bulle) | Câbles devant un bloc de clim, une case de toit entre les deux (un saut trop court qui cogne la clim retombe sur le toit, pas dans les câbles), fauteuil au bord du trou | — | Badge x 20, au pied de la cage : sept cases de course libre avant les câbles | Charline : café et secret sur une clim en hauteur (x 39, y 8) |
-| 2 | Toiture technique | Des clims comme pierres de gué | La nacelle (bulle) | Trappe cachée au bord du trou après le fauteuil, sauts de clim en clim au-dessus du vide puis d’une tranchée de câbles (x 48–49) | La nacelle dépose sur un palier, une marche sous la terrasse (x 58–59) | Badge x 54 | — |
+| 2 | Toiture technique | Des clims comme pierres de gué | La nacelle (bulle) | Trappe cachée après le fauteuil, au pied de la première clim (elle tombe d’une marche : x 43–44), clim de trois cases, tranchée de câbles (x 48–49), puis le vide avant le badge | La nacelle dépose sur un palier, une marche sous la terrasse (x 58–59) | Badge x 54 | — |
 | 3 | Terrasse haute | La terrasse, puis les nacelles au-dessus du grand vide | Les nacelles à contretemps (bulle) | Collègue et visio sur la terrasse, trois nacelles (la première accoste au ras du toit, au-dessus d’un puits d’une marche : la rater coûte un saut, pas une vie) | Le grand vide de 12 cases | Le sol avant les nacelles | Kévin : niche sous la terrasse, derrière les cartons, sous un sprinkler (x 65) |
-| 4 | Allée des parasols | L’arrivée des nacelles | — | Trappe cachée au-dessus du vide, fauteuil, flaque devant la visio | La trappe est juste après le badge | Badge x 92 | — |
+| 4 | Allée des parasols | L’arrivée des nacelles | — | Puits d’une marche sous la nacelle du milieu (x 81–82 : du côté d’où l’on tombe, trop loin de la nacelle suivante pour servir de raccourci) et sous la dernière, qui accoste le rebord du badge (x 87–88 : un saut vers ce rebord), trappe cachée au-dessus du vide, fauteuil, flaque devant la visio | La trappe est juste après le badge | Badge x 92 | — |
 | 5 | Toit végétalisé | Le jardin arrosé : dessus ou dessous la pergola | — | Visio, stagiaire au bord d’un trou, trois sprinklers (au-dessus du toit, à deux cases des trous : aucun n’arrose un bord de réception), îlot de trois cases, dalles, fauteuil | Deux routes | — | — |
 | 6 | Château d’eau | Un îlot entre deux trous sous l’arrosage | — | L’îlot cède au milieu, deux sprinklers, fauteuil en haut | On ne peut pas attendre sur l’îlot | Badge x 117, sous le bout de la pergola : une seconde de course avant le premier trou | — |
 | 7 | Antenne relais | Une passerelle fragile au-dessus du vide | — | Câbles, passerelle, fauteuil qui charge, visio au bout | Le fauteuil fait céder la passerelle | — | — |
-| 8 | Panneaux solaires | Deux îlots fragiles entre les trous | — | Câbles devant la clim, îlots qui cèdent, invitations de la visio | La réception cède aussi | — | — |
-| 9 | Héliport | La nacelle vers l’héliport | — | Passerelle fragile, réception au-delà des câbles | On se pose sur l’hélipad | En haut de la nacelle | — |
+| 8 | Panneaux solaires | Deux îlots fragiles entre les trous | — | Câbles devant la clim (une case de toit entre les deux), îlots qui cèdent (chacun sur une marche, le vide entre eux), invitations de la visio | La réception cède aussi | — | — |
+| 9 | Héliport | La nacelle vers l’héliport | — | Passerelle fragile, réception sur le toit puis une case de câbles (tour 15 : deux cases attrapaient le saut ordinaire) | On se pose sur l’hélipad | En haut de la nacelle | — |
 | 10 | Terrasse VIP | Le cocktail avant la scène | — | Flaque de champagne, invité VIP au téléphone (collègue : CR ou double saut) | On glisse vers l’invité | Café, ramette, badge x 217 | — |
 | 11 | Espace VIP | Le duel avec Rodolphe, Directeur Région Ouest | Lecture des attaques télégraphiées | Combat de boss | La grille se ferme | Après la signature | — |
 
