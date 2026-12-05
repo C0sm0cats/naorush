@@ -81,6 +81,8 @@ const hudBand = /** @type {HTMLElement} */ (document.querySelector('.hud'));
 const lowScreen = matchMedia('(max-height: 500px)');
 function measureHud() {
   camera.hud = lowScreen.matches ? hudBand.getBoundingClientRect().bottom / innerHeight : 0;
+  // RV-23: the help banner changes size with the window too.
+  hud.remeasure();
 }
 new ResizeObserver(measureHud).observe(hudBand);
 addEventListener('resize', measureHud);
@@ -1342,6 +1344,8 @@ function frame(now) {
   const castLike = screen === 'cast' || screen === 'posters';
   view.gallery = gallery || castLike;
   view.galleryX = castLike ? castX : 1.4;
+  // RV-22: a pause during the intro holds the glide instead of drifting to the hero.
+  const glide = flyover ? pauser.glide(screen, dt, optionsFrom) : -1;
   const focus = view.gallery
     ? castLike
       ? view.castFocus(renderer.width / renderer.height, castFree.left, castFree.right)
@@ -1350,8 +1354,8 @@ function frame(now) {
       ? { x: view.party - 3.2, y: 3, facing: 0.001 }
       : drift
         ? { x: 10 + Math.sin(t * 0.07) * 8, y: 3, facing: 1 }
-        : flyover && screen === 'talk'
-          ? flyoverFocus(dt)
+        : glide >= 0
+          ? flyoverFocus(glide)
           : (fightFocus(sim, touchLift, renderer.width / renderer.height) ?? {
               x: h.x + HERO.w / 2,
               y: h.y - touchLift,

@@ -353,12 +353,34 @@ export class Hud {
     this.thirds = { low: false, high: false };
     /** The loose slabs' and ceiling panels' points (x, y, z triples), reused. */
     this.thingPoints = new Float64Array(48);
-    /** The banner's width, read once per text (a read per frame forces a layout). */
+    /** The banner's width, read once per text or resize (a read per frame forces a layout). */
     this.hintWidth = 0;
     /** The banner's height with its gap to the bottom, as a share of the screen (AV-24). */
     this.hintHigh = 0;
     /** Touch screens: the banner sits at the top. Kept, its `matches` is live. */
     this.coarse = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse)') : null;
+  }
+
+  /**
+   * The banner's width and height, read once when its text changes (RV-13, PF-3).
+   * @param {boolean} shown
+   */
+  measureHint(shown) {
+    this.hintWidth = shown ? this.hintEl.offsetWidth : 0;
+    // AV-24: the banner's height and its gap to the bottom, as a share of the screen.
+    this.hintHigh =
+      shown && typeof innerHeight === 'number' && innerHeight > 0
+        ? (this.hintEl.offsetHeight + 26) / innerHeight
+        : 0;
+  }
+
+  /**
+   * RV-23: after a resize or a rotation the banner's `max-width: min(620px, 92vw)` gives
+   * it another size: read it again (once per resize, only while it shows; the text alone
+   * changes nothing, so the update would keep the old size).
+   */
+  remeasure() {
+    if (this.lastPoster) this.measureHint(true);
   }
 
   /**
@@ -821,12 +843,7 @@ export class Hud {
         this.hintEl.append(document.createTextNode(hint));
       }
       this.hintEl.classList.toggle('show', Boolean(hint));
-      this.hintWidth = hint ? this.hintEl.offsetWidth : 0;
-      // AV-24: the banner's height and its gap to the bottom, as a share of the screen.
-      this.hintHigh =
-        hint && typeof innerHeight === 'number' && innerHeight > 0
-          ? (this.hintEl.offsetHeight + 26) / innerHeight
-          : 0;
+      this.measureHint(Boolean(hint));
     }
     this.dodge(sim, dt, Boolean(hint), room);
     // AV-24: a landing mark held on the bottom edge rises above the banner sitting there.

@@ -1116,6 +1116,54 @@ describe('help banner and dangers (JN-12)', () => {
     }
   });
 
+  it('measures the banner again after a resize or a rotation (RV-23)', () => {
+    let width = 358;
+    let height = 60;
+    let reads = 0;
+    const hint = fakeEl();
+    Object.defineProperty(hint, 'offsetWidth', {
+      get: () => {
+        reads++;
+        return width;
+      },
+    });
+    Object.defineProperty(hint, 'offsetHeight', { get: () => height });
+    els.hint = hint;
+    Object.assign(globalThis, { innerWidth: 390, innerHeight: 844 });
+    try {
+      const hud = new Hud();
+      // Nothing shown yet: a resize reads nothing.
+      hud.remeasure();
+      expect(reads).toBe(0);
+      const s = sim({ ...map([]) });
+      hud.update(1 / 60, s, LEVEL, TIP);
+      expect(hud.hintWidth).toBe(358);
+      expect(hud.hintHigh).toBeCloseTo(86 / 844);
+      // The phone turns sideways: the banner reaches its 620 px cap and grows shorter.
+      Object.assign(globalThis, { innerWidth: 844, innerHeight: 390 });
+      width = 620;
+      height = 40;
+      hud.update(1 / 60, s, LEVEL, TIP);
+      // Same text: the update alone keeps the old size…
+      expect(hud.hintWidth).toBe(358);
+      hud.remeasure();
+      // …the resize reads it again, once.
+      expect(hud.hintWidth).toBe(620);
+      expect(hud.hintHigh).toBeCloseTo(66 / 390);
+      const after = reads;
+      for (let i = 0; i < 10; i++) hud.update(1 / 60, s, LEVEL, TIP);
+      expect(reads).toBe(after);
+      // The banner gone, a resize leaves its size at zero.
+      hud.update(1 / 60, s, LEVEL, {});
+      expect(hud.hintWidth).toBe(0);
+      hud.remeasure();
+      expect(hud.hintWidth).toBe(0);
+    } finally {
+      delete (/** @type {any} */ (globalThis).innerWidth);
+      Object.assign(globalThis, { innerHeight: 800 });
+    }
+  });
+
   it('looks for dangers without allocating a point per danger (RV-13, PF-3)', () => {
     const hud = new Hud();
     hud.tick(0, camera());
@@ -1161,5 +1209,26 @@ describe('pause at any time (UI-1)', () => {
     for (const s of ['title', 'won', 'gameover', 'options', 'pause', 'interlude', 'credits'])
       expect(pauser.open(s), s).toBe(false);
     expect(pauser.resume()).toBe('play');
+  });
+
+  it('holds the intro glide while its dialogue is paused (RV-22)', () => {
+    const pauser = new Pauser();
+    const dt = 1 / 60;
+    // The dialogue runs: the glide moves on.
+    expect(pauser.glide('talk', dt)).toBe(dt);
+    // Paused from it, or its options opened from the pause: the glide holds, no drift
+    // to the hero behind the card.
+    pauser.open('talk');
+    expect(pauser.glide('pause', dt)).toBe(0);
+    expect(pauser.glide('options', dt, 'pause')).toBe(0);
+    // « Reprendre »: back to the dialogue, the glide goes on from where it was.
+    expect(pauser.glide(pauser.resume(), dt)).toBe(dt);
+    // Paused in play, or a menu from the title: the hero frames the camera.
+    pauser.open('play');
+    expect(pauser.glide('pause', dt)).toBe(-1);
+    pauser.resume();
+    pauser.open('talk');
+    expect(pauser.glide('options', dt, 'title')).toBe(-1);
+    expect(pauser.glide('play', dt)).toBe(-1);
   });
 });

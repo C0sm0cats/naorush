@@ -527,4 +527,19 @@ export class Pauser {
     this.from = 'play';
     return back;
   }
+
+  /**
+   * RV-22: the stage intro glide's time step on this screen: `dt` during the dialogue,
+   * 0 while that dialogue is paused (the pause card, or the options opened from it), so
+   * the camera holds still behind the card and « Reprendre » picks the glide up where it
+   * was; -1 elsewhere (the hero frames the camera).
+   * @param {string} screen
+   * @param {number} dt
+   * @param {string} [under] the screen the options were opened from
+   */
+  glide(screen, dt, under = '') {
+    if (screen === 'talk') return dt;
+    const paused = screen === 'pause' || (screen === 'options' && under === 'pause');
+    return paused && this.from === 'talk' ? 0 : -1;
+  }
 }
